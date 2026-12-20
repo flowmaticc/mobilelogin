@@ -1,0 +1,794 @@
+// SPDX-License-Identifier: Apache-2.0
+//! mobilelogind: crea desafíos, los envía a los móviles emparejados y verifica sus firmas.
+//!
+//! Dos interfaces:
+//! - TLS 1.3 sobre TCP para los móviles (JSON por líneas). El PC usa un certificado propio
+//!   cuya huella va en el QR: el móvil solo habla con ese PC. El canal protege la
+//!   privacidad; la autorización sigue dependiendo de la firma biométrica.
+//! - Socket Unix de control para `mobilelogin-ctl` y el módulo PAM.
+
+mod attest;
+mod db;
+
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use clap::Parser;
+use futures::{Sink, SinkExt, Stream, StreamExt};
+use mobilelogin_proto::*;
+use serde::{de::DeserializeOwned, Serialize};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpListener, UnixListener, UnixStream};
+use tokio::sync::{mpsc, oneshot};
+use tokio_rustls::TlsAcceptor;
+use tokio_util::codec::{Framed, LinesCodec, LinesCodecError};
+
+#[derive(Parser)]
+#[command(about = "Servicio de autenticación de MobileLogin")]
+struct Args {
+    /// Fichero SQLite (dispositivos, solicitudes, auditoría).
+    #[arg(long)]
+    db: PathBuf,
+    /// Dirección donde escuchan los móviles.
+    #[arg(long, default_value = "127.0.0.1:47200")]
+    listen: SocketAddr,
+    /// Socket de control (por defecto según el usuario que ejecuta el servicio).
+    #[arg(long)]
+    socket: Option<PathBuf>,
+    /// Nombre del equipo que verá el móvil.
+    #[arg(long)]
+    host_name: Option<String>,
+    /// Dirección que se pone en el QR para que el móvil llegue al PC. Por defecto se
+    /// detecta la IP de la red local en el momento de emparejar.
+    #[arg(long)]
+    advertise: Option<String>,
+    /// SOLO PRUEBAS: acepta móviles sin atestación de hardware (el simulador).
+    #[arg(long)]
+    allow_unattested: bool,
+}
+
+struct Phone {
+    user: String,
+    tx: mpsc::UnboundedSender<ToPhone>,
+    conn: u64,
+}
+
+struct State {
+    db: Mutex<rusqlite::Connection>,
+    host_id: String,
+    host_name: String,
+    listen: SocketAddr,
+    advertise: Option<String>,
+    allow_unattested: bool,
+    tls_pin: String,
+    /// Móviles conectados ahora mismo, por id de dispositivo.
+    phones: Mutex<HashMap<String, Phone>>,
+    /// Solicitudes esperando decisión, por id de solicitud.
+    waiters: Mutex<HashMap<String, oneshot::Sender<Outcome>>>,
+    /// Ayudantes conectados que reciben los tokens (para el gestor de credenciales de GNOME).
+    token_watchers: Mutex<Vec<mpsc::UnboundedSender<CtlResponse>>>,
+    next_conn: AtomicU64,
+    my_uid: u32,
+}
+
+// Orden de bloqueo para evitar interbloqueos: db → phones → waiters.
+
+async fn send_json<S, T>(sink: &mut S, msg: &T) -> Result<()>
+where
+    S: Sink<String, Error = LinesCodecError> + Unpin,
+    T: Serialize,
+{
+    sink.send(serde_json::to_string(msg)?).await?;
+    Ok(())
+}
+
+async fn recv_json<S, T>(stream: &mut S) -> Result<Option<T>>
+where
+    S: Stream<Item = Result<String, LinesCodecError>> + Unpin,
+    T: DeserializeOwned,
+{
+    match stream.next().await {
+        None => Ok(None),
+        Some(line) => Ok(Some(serde_json::from_str(&line?).context("mensaje JSON no válido")?)),
+    }
+}
+
+fn user_exists(user: &str) -> bool {
+    let valid = !user.is_empty()
+        && user.len() <= 32
+        && user.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    valid
+        && std::fs::read_to_string("/etc/passwd")
+            .map(|p| p.lines().any(|l| l.split(':').next() == Some(user)))
+            .unwrap_or(false)
+}
+
+// ---------------------------------------------------------------------------
+// Móviles
+// ---------------------------------------------------------------------------
+
+#[allow(clippy::too_many_arguments)]
+fn pair_device(
+    st: &State,
+    nonce: &str,
+    v: u32,
+    secret: &str,
+    name: &str,
+    auth_pub: &str,
+    conn_pub: &str,
+    attestation: Option<&str>,
+    conn_proof: &str,
+    auth_proof: &str,
+    auth_chain: Option<&Vec<String>>,
+    conn_chain: Option<&Vec<String>>,
+) -> Result<(String, String)> {
+    ensure!(v == PROTOCOL_VERSION, "versión de protocolo no soportada");
+    ensure!(!name.trim().is_empty() && name.len() <= 64, "nombre de dispositivo no válido");
+    ensure!(auth_pub != conn_pub, "las dos claves del móvil deben ser distintas");
+    let msg = pair_message(&st.host_id, nonce, secret, auth_pub, conn_pub);
+    verify(conn_pub, &msg, conn_proof).context("prueba de la clave de conexión no válida")?;
+    verify(auth_pub, &msg, auth_proof).context("prueba de la clave de autorización no válida")?;
+
+    // Atestación de hardware: obligatoria salvo en modo de pruebas sin cadenas.
+    let att = if auth_chain.is_none() && conn_chain.is_none() && st.allow_unattested {
+        format!("SIN VERIFICAR (modo pruebas): {}", attestation.unwrap_or("none"))
+    } else {
+        attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?)?
+    };
+
+    let db = st.db.lock().unwrap();
+    let user = db::take_pairing(&db, &sha256_hex(secret))?
+        .ok_or_else(|| anyhow!("código de emparejamiento no válido, ya usado o caducado"))?;
+    let id = random_hex(8);
+    db::insert_device(&db, &id, name, &user, auth_pub, conn_pub, &att)?;
+    db::audit(&db, "device_paired", Some(&user), Some(&id), None, &format!("{name}; atestación: {att}"))?;
+    Ok((id, user))
+}
+
+fn login(st: &State, nonce: &str, device_id: &str, proof: &str) -> Result<String> {
+    let db = st.db.lock().unwrap();
+    let d = db::get_device(&db, device_id)?.ok_or_else(|| anyhow!("dispositivo desconocido"))?;
+    ensure!(!d.revoked, "dispositivo revocado");
+    verify(&d.conn_pubkey, &conn_message(&st.host_id, nonce), proof).context("prueba de conexión no válida")?;
+    db::audit(&db, "device_connected", Some(&d.user), Some(device_id), None, "")?;
+    Ok(d.user)
+}
+
+fn handle_decision(
+    st: &State,
+    device_id: &str,
+    request_id: &str,
+    decision: Decision,
+    signature: &str,
+) -> Result<()> {
+    let outcome = {
+        let db = st.db.lock().unwrap();
+        let r = (|| -> Result<Outcome> {
+            // El mensaje firmado se reconstruye desde la base de datos, nunca desde el móvil.
+            let (ch, state) = db::get_request(&db, request_id)?.ok_or_else(|| anyhow!("solicitud desconocida"))?;
+            if state != "pending" {
+                bail!("la solicitud ya no está pendiente (estado: {state}); posible repetición");
+            }
+            if now() > ch.expires_at {
+                db::finish_if_pending(&db, request_id, "expired")?;
+                bail!("la solicitud ha caducado");
+            }
+            let d = db::get_device(&db, device_id)?.ok_or_else(|| anyhow!("dispositivo desconocido"))?;
+            ensure!(!d.revoked, "dispositivo revocado");
+            ensure!(d.user == ch.user, "este dispositivo no está autorizado para el usuario {}", ch.user);
+            let msg = ch.signed_message(decision);
+            match decision {
+                // Aprobar exige la clave con biometría: es lo único que concede acceso.
+                Decision::Approve => verify(&d.auth_pubkey, &msg, signature).context("firma no válida")?,
+                // Rechazar no concede nada: vale la clave de autorización o la de conexión,
+                // para poder rechazar sin tocar el sensor y pasar antes a la contraseña.
+                Decision::Deny => verify(&d.auth_pubkey, &msg, signature)
+                    .or_else(|_| verify(&d.conn_pubkey, &msg, signature))
+                    .context("firma no válida")?,
+            }
+            let new_state = match decision {
+                Decision::Approve => "approved",
+                Decision::Deny => "denied",
+            };
+            ensure!(db::decide(&db, request_id, device_id, new_state)?, "la solicitud ya fue decidida");
+            Ok(match decision {
+                Decision::Approve => Outcome::Approved,
+                Decision::Deny => Outcome::Denied,
+            })
+        })();
+        match &r {
+            Ok(o) => {
+                let ev = if *o == Outcome::Approved { "request_approved" } else { "request_denied" };
+                db::audit(&db, ev, None, Some(device_id), Some(request_id), "firma verificada")?;
+            }
+            Err(e) => {
+                db::audit(&db, "decision_rejected", None, Some(device_id), Some(request_id), &format!("{e:#}"))?;
+            }
+        }
+        r?
+    };
+    // Los demás móviles del usuario ya no necesitan mostrar el aviso.
+    {
+        let db = st.db.lock().unwrap();
+        if let Some((ch, _)) = db::get_request(&db, request_id)? {
+            let phones = st.phones.lock().unwrap();
+            for (_, p) in phones.iter().filter(|(id, p)| p.user == ch.user && id.as_str() != device_id) {
+                let _ = p.tx.send(ToPhone::Cancel { request_id: request_id.to_string() });
+            }
+        }
+    }
+    let waiter = st.waiters.lock().unwrap().remove(request_id);
+    match waiter {
+        Some(w) => {
+            let _ = w.send(outcome);
+        }
+        // Solicitud sin bloqueo (login de GDM): la aprobación se convierte en un token de un
+        // solo uso que el ayudante entrega a GNOME para que inicie la sesión.
+        None if outcome == Outcome::Approved => issue_token(st, request_id)?,
+        None => {}
+    }
+    Ok(())
+}
+
+/// Validez de un token de inicio de sesión, en segundos.
+const TOKEN_TTL: i64 = 30;
+
+fn issue_token(st: &State, request_id: &str) -> Result<()> {
+    let token = random_b64(32);
+    let user = {
+        let db = st.db.lock().unwrap();
+        let (ch, _) = db::get_request(&db, request_id)?.ok_or_else(|| anyhow!("solicitud desconocida"))?;
+        db::insert_token(&db, &sha256_hex(&token), &ch.user, request_id, now() + TOKEN_TTL)?;
+        db::audit(&db, "token_issued", Some(&ch.user), None, Some(request_id), "")?;
+        ch.user
+    };
+    let mut watchers = st.token_watchers.lock().unwrap();
+    watchers.retain(|w| w.send(CtlResponse::Token { token: token.clone(), user: user.clone() }).is_ok());
+    if watchers.is_empty() {
+        eprintln!("aviso: aprobación sin ayudante de credenciales conectado; el token no llega a GNOME");
+    }
+    Ok(())
+}
+
+/// Pide la aprobación al móvil sin esperar. Si el móvil aún no está conectado, la
+/// solicitud queda pendiente y se le entrega en cuanto se conecte.
+fn notify(st: &State, user: &str, service: &str, timeout_s: u64) -> Result<CtlResponse> {
+    ensure!(user_exists(user), "el usuario «{user}» no existe");
+    let timeout_s = timeout_s.clamp(10, 300) as i64;
+    let db = st.db.lock().unwrap();
+    let has_device = db::list_devices(&db)?.iter().any(|d| d.user == user && d.revoked_at.is_none());
+    if !has_device {
+        return Ok(CtlResponse::Result { outcome: Outcome::NoDevice, detail: "sin móviles vinculados".into() });
+    }
+    let phones = st.phones.lock().unwrap();
+    let targets: Vec<_> = phones
+        .iter()
+        .filter(|(id, p)| p.user == user && db::device_active(&db, id).unwrap_or(false))
+        .map(|(_, p)| p.tx.clone())
+        .collect();
+    // GDM reinicia la conversación a menudo: no repetir el aviso si hay uno reciente.
+    if let Some(ch) = db::recent_pending(&db, user, service, now() - 20)? {
+        return Ok(CtlResponse::Pending { request_id: ch.request_id.clone(), code: ch.display_code(), devices: targets.len() });
+    }
+    let t = now();
+    let ch = AuthChallenge {
+        request_id: random_hex(16),
+        nonce: random_b64(32),
+        host_id: st.host_id.clone(),
+        user: user.to_string(),
+        service: service.to_string(),
+        created_at: t,
+        expires_at: t + timeout_s,
+    };
+    db::insert_request(&db, &ch)?;
+    db::audit(&db, "request_created", Some(user), None, Some(&ch.request_id), &format!("{service} (sin bloqueo)"))?;
+    let code = ch.display_code();
+    let sent = targets
+        .iter()
+        .filter(|tx| {
+            tx.send(ToPhone::AuthRequest { challenge: ch.clone(), host_name: st.host_name.clone(), code: code.clone() })
+                .is_ok()
+        })
+        .count();
+    Ok(CtlResponse::Pending { request_id: ch.request_id, code, devices: sent })
+}
+
+fn redeem(st: &State, token: &str) -> Result<CtlResponse> {
+    let db = st.db.lock().unwrap();
+    let (user, request_id) =
+        db::redeem_token(&db, &sha256_hex(token))?.ok_or_else(|| anyhow!("token no válido, usado o caducado"))?;
+    ensure!(db::consume(&db, &request_id)?, "la aprobación ya se había usado");
+    db::audit(&db, "request_consumed", Some(&user), None, Some(&request_id), "con token (GDM)")?;
+    Ok(CtlResponse::Redeemed { user })
+}
+
+fn cancel(st: &State, user: &str) -> Result<CtlResponse> {
+    let db = st.db.lock().unwrap();
+    let ids = db::cancel_pending_for_user(&db, user)?;
+    if !ids.is_empty() {
+        db::audit(&db, "request_cancelled", Some(user), None, None, &format!("{} solicitud(es)", ids.len()))?;
+        let phones = st.phones.lock().unwrap();
+        for p in phones.values().filter(|p| p.user == user) {
+            for id in &ids {
+                let _ = p.tx.send(ToPhone::Cancel { request_id: id.clone() });
+            }
+        }
+    }
+    Ok(CtlResponse::Cancelled { count: ids.len() })
+}
+
+/// Certificado TLS del PC: se crea una vez (ECDSA P-256, autofirmado) y se guarda en la
+/// base de datos. Su huella es la que fija el móvil al emparejarse.
+fn load_or_create_tls(c: &rusqlite::Connection) -> Result<(rustls::ServerConfig, String)> {
+    let (cert, key) = match (db::meta_get(c, "tls_cert")?, db::meta_get(c, "tls_key")?) {
+        (Some(cert), Some(key)) => (hex::decode(cert)?, hex::decode(key)?),
+        _ => {
+            let ck = rcgen::generate_simple_self_signed(vec![TLS_SERVER_NAME.to_string()])?;
+            let cert = ck.cert.der().to_vec();
+            let key = ck.key_pair.serialize_der();
+            db::meta_set(c, "tls_cert", &hex::encode(&cert))?;
+            db::meta_set(c, "tls_key", &hex::encode(&key))?;
+            db::audit(c, "tls_cert_created", None, None, None, &cert_pin(&cert))?;
+            (cert, key)
+        }
+    };
+    let pin = cert_pin(&cert);
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut cfg = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from(cert)],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
+        )?;
+    cfg.alpn_protocols = vec![ALPN.to_vec()];
+    Ok((cfg, pin))
+}
+
+async fn handle_phone<S>(st: Arc<State>, stream: S, peer: SocketAddr) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut fr = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE));
+    let nonce = random_b64(32);
+    send_json(
+        &mut fr,
+        &ToPhone::ServerHello {
+            v: PROTOCOL_VERSION,
+            host_id: st.host_id.clone(),
+            host_name: st.host_name.clone(),
+            nonce: nonce.clone(),
+        },
+    )
+    .await?;
+
+    let first: FromPhone = match tokio::time::timeout(Duration::from_secs(30), recv_json(&mut fr)).await {
+        Ok(r) => match r? {
+            Some(m) => m,
+            None => return Ok(()),
+        },
+        Err(_) => return Ok(()),
+    };
+
+    let (device_id, user) = match first {
+        FromPhone::Pair {
+            v,
+            secret,
+            device_name,
+            auth_pubkey,
+            conn_pubkey,
+            attestation,
+            conn_proof,
+            auth_proof,
+            auth_attestation,
+            conn_attestation,
+        } => {
+            let reply = match pair_device(
+                &st, &nonce, v, &secret, &device_name, &auth_pubkey, &conn_pubkey,
+                attestation.as_deref(), &conn_proof, &auth_proof,
+                auth_attestation.as_ref(), conn_attestation.as_ref(),
+            ) {
+                Ok((device_id, user)) => ToPhone::Paired { device_id, user },
+                Err(e) => {
+                    let db = st.db.lock().unwrap();
+                    db::audit(&db, "pair_failed", None, None, None, &format!("{peer}: {e:#}"))?;
+                    ToPhone::Error { message: format!("{e:#}") }
+                }
+            };
+            send_json(&mut fr, &reply).await?;
+            return Ok(());
+        }
+        FromPhone::Login { device_id, proof } => match login(&st, &nonce, &device_id, &proof) {
+            Ok(user) => (device_id, user),
+            Err(e) => {
+                {
+                    let db = st.db.lock().unwrap();
+                    db::audit(&db, "login_failed", None, Some(&device_id), None, &format!("{peer}: {e:#}"))?;
+                }
+                send_json(&mut fr, &ToPhone::Error { message: format!("{e:#}") }).await?;
+                return Ok(());
+            }
+        },
+        FromPhone::Decision { .. } | FromPhone::Ping => {
+            send_json(&mut fr, &ToPhone::Error { message: "primero hay que iniciar sesión".into() }).await?;
+            return Ok(());
+        }
+    };
+
+    send_json(&mut fr, &ToPhone::LoggedIn { device_id: device_id.clone(), user: user.clone() }).await?;
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let conn = st.next_conn.fetch_add(1, Ordering::Relaxed);
+    // Solicitudes que llegaron mientras el móvil no estaba conectado (p. ej., al arrancar el PC).
+    let waiting = {
+        let db = st.db.lock().unwrap();
+        db::pending_for_user(&db, &user)?
+    };
+    for ch in waiting {
+        let code = ch.display_code();
+        let _ = tx.send(ToPhone::AuthRequest { challenge: ch, host_name: st.host_name.clone(), code });
+    }
+    st.phones.lock().unwrap().insert(device_id.clone(), Phone { user, tx, conn });
+
+    let result = async {
+        loop {
+            tokio::select! {
+                out = rx.recv() => match out {
+                    Some(m) => send_json(&mut fr, &m).await?,
+                    // El remitente desaparece al revocar el dispositivo: se cierra la conexión.
+                    None => break,
+                },
+                inc = recv_json::<_, FromPhone>(&mut fr) => match inc? {
+                    None => break,
+                    Some(FromPhone::Decision { request_id, decision, signature }) => {
+                        let reply = match handle_decision(&st, &device_id, &request_id, decision, &signature) {
+                            Ok(()) => ToPhone::DecisionResult { request_id, accepted: true, reason: "aceptada".into() },
+                            Err(e) => ToPhone::DecisionResult { request_id, accepted: false, reason: format!("{e:#}") },
+                        };
+                        send_json(&mut fr, &reply).await?;
+                    }
+                    Some(FromPhone::Ping) => send_json(&mut fr, &ToPhone::Pong).await?,
+                    Some(_) => send_json(&mut fr, &ToPhone::Error { message: "mensaje inesperado".into() }).await?,
+                },
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
+
+    let mut phones = st.phones.lock().unwrap();
+    if phones.get(&device_id).map(|p| p.conn) == Some(conn) {
+        phones.remove(&device_id);
+    }
+    result
+}
+
+// ---------------------------------------------------------------------------
+// Control
+// ---------------------------------------------------------------------------
+
+/// IP que debe usar el móvil: la configurada, la de escucha si es concreta o, si se
+/// escucha en todas las interfaces, la IP de la red local por la que sale el tráfico.
+fn advertised_addr(st: &State) -> String {
+    if let Some(a) = &st.advertise {
+        return a.clone();
+    }
+    let ip = st.listen.ip();
+    if !ip.is_unspecified() {
+        return ip.to_string();
+    }
+    // Conectar un socket UDP no envía nada: solo pregunta al sistema qué IP usaría.
+    std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| s.connect("192.0.2.1:9").map(|_| s))
+        .and_then(|s| s.local_addr())
+        .map(|a| a.ip().to_string())
+        .unwrap_or_else(|_| "127.0.0.1".into())
+}
+
+fn pair_start(st: &State, user: &str, addr: Option<String>) -> Result<CtlResponse> {
+    ensure!(user_exists(user), "el usuario «{user}» no existe en este sistema");
+    let secret = random_b64(32);
+    let db = st.db.lock().unwrap();
+    db::insert_pairing(&db, &sha256_hex(&secret), user, now() + PAIRING_TTL)?;
+    db::audit(&db, "pairing_started", Some(user), None, None, "")?;
+    Ok(CtlResponse::Pairing {
+        payload: PairingPayload {
+            v: PROTOCOL_VERSION,
+            host_id: st.host_id.clone(),
+            host_name: st.host_name.clone(),
+            addr: addr.unwrap_or_else(|| advertised_addr(st)),
+            port: st.listen.port(),
+            secret,
+            tls_pin: st.tls_pin.clone(),
+        },
+        expires_in: PAIRING_TTL,
+    })
+}
+
+fn revoke(st: &State, device_id: &str) -> Result<CtlResponse> {
+    let db = st.db.lock().unwrap();
+    ensure!(db::revoke(&db, device_id)?, "dispositivo desconocido o ya revocado");
+    db::audit(&db, "device_revoked", None, Some(device_id), None, "")?;
+    // Soltar el canal cierra la conexión abierta de ese móvil.
+    st.phones.lock().unwrap().remove(device_id);
+    Ok(CtlResponse::Revoked { device_id: device_id.to_string() })
+}
+
+async fn authenticate<S>(st: &Arc<State>, fr: &mut S, user: String, service: String, timeout_s: u64) -> Result<()>
+where
+    S: Sink<String, Error = LinesCodecError> + Unpin,
+{
+    let timeout_s = timeout_s.clamp(3, 120);
+    let t = now();
+    let ch = AuthChallenge {
+        request_id: random_hex(16),
+        nonce: random_b64(32),
+        host_id: st.host_id.clone(),
+        user: user.clone(),
+        service,
+        created_at: t,
+        expires_at: t + timeout_s as i64,
+    };
+    let code = ch.display_code();
+
+    let targets: Vec<mpsc::UnboundedSender<ToPhone>> = {
+        let db = st.db.lock().unwrap();
+        db::insert_request(&db, &ch)?;
+        db::audit(&db, "request_created", Some(&user), None, Some(&ch.request_id), &ch.service)?;
+        let phones = st.phones.lock().unwrap();
+        phones
+            .iter()
+            .filter(|(id, p)| p.user == user && db::device_active(&db, id).unwrap_or(false))
+            .map(|(_, p)| p.tx.clone())
+            .collect()
+    };
+
+    if targets.is_empty() {
+        {
+            let db = st.db.lock().unwrap();
+            db::finish_if_pending(&db, &ch.request_id, "no_device")?;
+            db::audit(&db, "request_no_device", Some(&user), None, Some(&ch.request_id), "")?;
+        }
+        return send_json(
+            fr,
+            &CtlResponse::Result {
+                outcome: Outcome::NoDevice,
+                detail: "no hay ningún móvil conectado para este usuario".into(),
+            },
+        )
+        .await;
+    }
+
+    let (wtx, wrx) = oneshot::channel();
+    st.waiters.lock().unwrap().insert(ch.request_id.clone(), wtx);
+    let sent = targets
+        .iter()
+        .filter(|tx| {
+            tx.send(ToPhone::AuthRequest { challenge: ch.clone(), host_name: st.host_name.clone(), code: code.clone() })
+                .is_ok()
+        })
+        .count();
+    send_json(fr, &CtlResponse::Pending { request_id: ch.request_id.clone(), code, devices: sent }).await?;
+
+    let (outcome, detail) = match tokio::time::timeout(Duration::from_secs(timeout_s), wrx).await {
+        Ok(Ok(Outcome::Approved)) => {
+            let db = st.db.lock().unwrap();
+            if db::consume(&db, &ch.request_id)? {
+                db::audit(&db, "request_consumed", Some(&user), None, Some(&ch.request_id), "")?;
+                (Outcome::Approved, "aprobada con la huella en el móvil".to_string())
+            } else {
+                (Outcome::Error, "la aprobación ya se había usado".to_string())
+            }
+        }
+        Ok(Ok(Outcome::Denied)) => (Outcome::Denied, "rechazada en el móvil".to_string()),
+        Ok(Ok(o)) => (o, String::new()),
+        _ => {
+            st.waiters.lock().unwrap().remove(&ch.request_id);
+            let db = st.db.lock().unwrap();
+            db::finish_if_pending(&db, &ch.request_id, "expired")?;
+            db::audit(&db, "request_expired", Some(&user), None, Some(&ch.request_id), "")?;
+            (Outcome::Expired, "nadie respondió a tiempo".to_string())
+        }
+    };
+    send_json(fr, &CtlResponse::Result { outcome, detail }).await
+}
+
+/// Nombre de usuario de un uid, leído de /etc/passwd.
+fn user_name(uid: u32) -> Option<String> {
+    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
+    passwd.lines().find_map(|l| {
+        let mut f = l.split(':');
+        let name = f.next()?;
+        let id: u32 = f.nth(1)?.parse().ok()?;
+        (id == uid).then(|| name.to_string())
+    })
+}
+
+async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
+    let uid = stream.peer_cred()?.uid();
+    let mut fr = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE));
+    // Permisos según quién llama (SO_PEERCRED):
+    //  - root (o el usuario del servicio en pruebas): todo, incluido pedir autenticaciones.
+    //  - cualquier otro usuario: ver SUS móviles y SU actividad, y quitar SUS móviles.
+    //    Añadir un móvil da acceso, así que exige root (la interfaz usa pkexec).
+    let caller: Option<String> = if uid == 0 || uid == st.my_uid {
+        None
+    } else {
+        // Un uid sin nombre (p. ej. usuario dinámico de systemd) no tiene móviles: solo
+        // puede pedir datos públicos como Info.
+        Some(user_name(uid).unwrap_or_default())
+    };
+    let req: CtlRequest = match recv_json(&mut fr).await? {
+        Some(r) => r,
+        None => return Ok(()),
+    };
+    let denied = || Ok(CtlResponse::Error { message: "no autorizado: hace falta ser administrador".into() });
+    let reply = match (req, caller.as_deref()) {
+        (CtlRequest::Authenticate { user, service, timeout_s }, None) => {
+            return authenticate(&st, &mut fr, user, service, timeout_s).await;
+        }
+        (CtlRequest::Authenticate { .. }, Some(_)) | (CtlRequest::PairStart { .. }, Some(_)) => denied(),
+        (CtlRequest::PairStart { user, addr }, None) => pair_start(&st, &user, addr),
+        (CtlRequest::Revoke { device_id }, who) => {
+            let owner = {
+                let db = st.db.lock().unwrap();
+                db::get_device(&db, &device_id)?.map(|d| d.user)
+            };
+            match (who, owner) {
+                (Some(u), Some(o)) if u != o => denied(),
+                _ => revoke(&st, &device_id),
+            }
+        }
+        (CtlRequest::Notify { user, service, timeout_s }, None) => notify(&st, &user, &service, timeout_s),
+        (CtlRequest::Redeem { token }, None) => redeem(&st, &token),
+        (CtlRequest::Cancel { user }, None) => cancel(&st, &user),
+        (CtlRequest::WatchTokens, None) => {
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            st.token_watchers.lock().unwrap().push(tx);
+            while let Some(m) = rx.recv().await {
+                send_json(&mut fr, &m).await?;
+            }
+            return Ok(());
+        }
+        (CtlRequest::Notify { .. } | CtlRequest::Redeem { .. } | CtlRequest::Cancel { .. } | CtlRequest::WatchTokens, Some(_)) => {
+            denied()
+        }
+        (CtlRequest::Info, _) => Ok(CtlResponse::Info {
+            host_id: st.host_id.clone(),
+            host_name: st.host_name.clone(),
+            tls_pin: st.tls_pin.clone(),
+            port: st.listen.port(),
+        }),
+        (CtlRequest::Devices, who) => {
+            let db = st.db.lock().unwrap();
+            db::list_devices(&db).map(|mut devices| {
+                if let Some(u) = who {
+                    devices.retain(|d| d.user == u);
+                }
+                CtlResponse::Devices { devices }
+            })
+        }
+        (CtlRequest::Audit { limit }, who) => {
+            let db = st.db.lock().unwrap();
+            let entries = db::list_audit(&db, limit.min(1000));
+            match (entries, who) {
+                (Ok(mut entries), Some(u)) => {
+                    let mine: std::collections::HashSet<String> = db::list_devices(&db)?
+                        .into_iter()
+                        .filter(|d| d.user == u)
+                        .map(|d| d.id)
+                        .collect();
+                    entries.retain(|e| {
+                        e.user.as_deref() == Some(u) || e.device_id.as_ref().is_some_and(|d| mine.contains(d))
+                    });
+                    Ok(CtlResponse::Audit { entries })
+                }
+                (r, _) => r.map(|entries| CtlResponse::Audit { entries }),
+            }
+        }
+    };
+    let reply = reply.unwrap_or_else(|e| CtlResponse::Error { message: format!("{e:#}") });
+    send_json(&mut fr, &reply).await
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let args = Args::parse();
+    let my_uid = unsafe { libc::getuid() };
+
+    let conn = db::open(&args.db).with_context(|| format!("no se pudo abrir {}", args.db.display()))?;
+    let host_id = db::host_id(&conn)?;
+    let (tls_cfg, tls_pin) = load_or_create_tls(&conn).context("no se pudo preparar TLS")?;
+    let acceptor = TlsAcceptor::from(Arc::new(tls_cfg));
+    let host_name = args.host_name.unwrap_or_else(|| {
+        std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).unwrap_or_else(|_| "linux".into())
+    });
+
+    let sock = args.socket.unwrap_or_else(|| default_socket(my_uid));
+    // Como root, el socket es accesible para todos los usuarios: los permisos se deciden
+    // por petición según el uid de quien llama (ver handle_ctl).
+    let (dir_mode, sock_mode) = if my_uid == 0 { (0o755, 0o666) } else { (0o700, 0o600) };
+    if let Some(dir) = sock.parent() {
+        std::fs::create_dir_all(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(dir_mode))?;
+    }
+    let _ = std::fs::remove_file(&sock);
+    let unix = UnixListener::bind(&sock).with_context(|| format!("no se pudo crear {}", sock.display()))?;
+    std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(sock_mode))?;
+    let tcp = TcpListener::bind(args.listen).await.with_context(|| format!("no se pudo escuchar en {}", args.listen))?;
+
+    let st = Arc::new(State {
+        db: Mutex::new(conn),
+        host_id,
+        host_name,
+        listen: args.listen,
+        advertise: args.advertise.clone(),
+        allow_unattested: args.allow_unattested,
+        tls_pin,
+        phones: Mutex::new(HashMap::new()),
+        waiters: Mutex::new(HashMap::new()),
+        token_watchers: Mutex::new(Vec::new()),
+        next_conn: AtomicU64::new(1),
+        my_uid,
+    });
+    {
+        let db = st.db.lock().unwrap();
+        db::audit(&db, "daemon_started", None, None, None, &args.listen.to_string())?;
+    }
+    eprintln!(
+        "mobilelogind: equipo «{}» ({}); móviles en {} (TLS 1.3, huella {}); control en {}",
+        st.host_name,
+        st.host_id,
+        args.listen,
+        st.tls_pin,
+        sock.display()
+    );
+
+    let st_tcp = st.clone();
+    tokio::spawn(async move {
+        loop {
+            match tcp.accept().await {
+                Ok((s, peer)) => {
+                    let st = st_tcp.clone();
+                    let acceptor = acceptor.clone();
+                    tokio::spawn(async move {
+                        // Sin TLS no hay conversación: un cliente en claro se descarta aquí.
+                        let tls = match tokio::time::timeout(Duration::from_secs(15), acceptor.accept(s)).await {
+                            Ok(Ok(t)) => t,
+                            Ok(Err(e)) => return eprintln!("móvil {peer}: TLS rechazado: {e}"),
+                            Err(_) => return eprintln!("móvil {peer}: TLS sin completar a tiempo"),
+                        };
+                        if let Err(e) = handle_phone(st, tls, peer).await {
+                            eprintln!("móvil {peer}: {e:#}");
+                        }
+                    });
+                }
+                Err(e) => eprintln!("error aceptando móvil: {e}"),
+            }
+        }
+    });
+
+    loop {
+        tokio::select! {
+            r = unix.accept() => match r {
+                Ok((s, _)) => {
+                    let st = st.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = handle_ctl(st, s).await {
+                            eprintln!("control: {e:#}");
+                        }
+                    });
+                }
+                Err(e) => eprintln!("error aceptando control: {e}"),
+            },
+            _ = tokio::signal::ctrl_c() => break,
+        }
+    }
+    let _ = std::fs::remove_file(&sock);
+    Ok(())
+}

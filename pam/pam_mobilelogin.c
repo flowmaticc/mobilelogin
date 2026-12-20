@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: Apache-2.0
+/*
+ * pam_mobilelogin: pide al servicio mobilelogind que el móvil apruebe el acceso.
+ *
+ * Diseño:
+ *  - No tiene red ni criptografía propia: habla con mobilelogind por un socket Unix
+ *    de root (/run/mobilelogin/ctl.sock). La firma la verifica el servicio.
+ *  - Nunca bloquea el acceso por contraseña: si el servicio no está, no hay móvil o
+ *    el tiempo se agota, devuelve PAM_IGNORE o PAM_AUTH_ERR y la pila sigue con
+ *    pam_unix. Uso recomendado en /etc/pam.d/gdm-password, antes de common-auth:
+ *
+ *      auth [success=done default=ignore] pam_mobilelogin.so timeout=25
+ *
+ * Opciones: mode=wait|notify|token, timeout=N (s), socket=RUTA, debug.
+ * GDM usa mode=notify en gdm-password (contraseña en paralelo) y mode=token en gdm-ovirtcred.
+ */
+
+#define PAM_SM_AUTH
+#include <security/pam_ext.h>
+#include <security/pam_modules.h>
+
+#include <ctype.h>
+#include <errno.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <syslog.h>
+#include <time.h>
+#include <unistd.h>
+
+#define DEFAULT_SOCKET "/run/mobilelogin/ctl.sock"
+#define DEFAULT_TIMEOUT 25
+#define STARTS(s, lit) (strncmp((s), (lit), sizeof(lit) - 1) == 0)
+
+struct reader {
+    int fd;
+    size_t len;
+    char buf[4096];
+};
+
+static long now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)t.tv_sec * 1000L + t.tv_nsec / 1000000L;
+}
+
+/* Solo nombres simples: así se pueden poner en JSON sin escapar nada. */
+static int valid_name(const char *s) {
+    if (s == NULL || *s == '\0' || strlen(s) > 32)
+        return 0;
+    for (; *s; s++)
+        if (!isalnum((unsigned char)*s) && *s != '.' && *s != '_' && *s != '-')
+            return 0;
+    return 1;
+}
+
+static int write_all(int fd, const char *s, size_t n) {
+    while (n > 0) {
+        ssize_t w = write(fd, s, n);
+        if (w < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        s += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
+/* Lee una línea completa antes de `deadline`. 0 = línea en `out`; -1 = error, cierre o tiempo.
+ * noinline: al integrarla, GCC 15 da un falso aviso de desbordamiento sobre read(). */
+__attribute__((noinline)) static int next_line(struct reader *r, char *out, size_t cap, long deadline) {
+    for (;;) {
+        char *nl = memchr(r->buf, '\n', r->len);
+        if (nl != NULL) {
+            size_t n = (size_t)(nl - r->buf);
+            if (n >= cap)
+                return -1;
+            memcpy(out, r->buf, n);
+            out[n] = '\0';
+            memmove(r->buf, nl + 1, r->len - n - 1);
+            r->len -= n + 1;
+            return 0;
+        }
+        if (r->len >= sizeof(r->buf))
+            return -1;
+        long left = deadline - now_ms();
+        if (left <= 0)
+            return -1;
+        struct pollfd p = {.fd = r->fd, .events = POLLIN};
+        int k = poll(&p, 1, (int)left);
+        if (k < 0 && errno == EINTR)
+            continue;
+        if (k <= 0)
+            return -1;
+        ssize_t n = read(r->fd, r->buf + r->len, sizeof(r->buf) - r->len);
+        if (n <= 0)
+            return -1;
+        r->len += (size_t)n;
+    }
+}
+
+struct opts {
+    const char *sock_path;
+    const char *mode; /* wait | notify | token */
+    int timeout;
+    int debug;
+};
+
+static struct opts parse_opts(pam_handle_t *pamh, int argc, const char **argv) {
+    struct opts o = {.sock_path = DEFAULT_SOCKET, .mode = "wait", .timeout = DEFAULT_TIMEOUT, .debug = 0};
+    for (int i = 0; i < argc; i++) {
+        if (strncmp(argv[i], "timeout=", 8) == 0)
+            o.timeout = atoi(argv[i] + 8);
+        else if (strncmp(argv[i], "socket=", 7) == 0)
+            o.sock_path = argv[i] + 7;
+        else if (strncmp(argv[i], "mode=", 5) == 0)
+            o.mode = argv[i] + 5;
+        else if (strcmp(argv[i], "debug") == 0)
+            o.debug = 1;
+        else
+            pam_syslog(pamh, LOG_WARNING, "opción desconocida: %s", argv[i]);
+    }
+    if (o.timeout < 5)
+        o.timeout = 5;
+    if (o.timeout > 300)
+        o.timeout = 300;
+    return o;
+}
+
+/* Conecta con el servicio y envía una petición. -1 si no está disponible. */
+static int ctl_open(pam_handle_t *pamh, const struct opts *o, const char *req, size_t n) {
+    struct sockaddr_un addr = {.sun_family = AF_UNIX};
+    if (strlen(o->sock_path) >= sizeof(addr.sun_path))
+        return -1;
+    strcpy(addr.sun_path, o->sock_path);
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return -1;
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || write_all(fd, req, n) != 0) {
+        if (o->debug)
+            pam_syslog(pamh, LOG_DEBUG, "servicio no disponible (%s)", strerror(errno));
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/* Extrae el código de 6 cifras de una respuesta «pending». */
+static void read_code(const char *line, char code[7]) {
+    strcpy(code, "------");
+    const char *c = strstr(line, "\"code\":\"");
+    if (c != NULL && strspn(c + 8, "0123456789") >= 6) {
+        memcpy(code, c + 8, 6);
+        code[6] = '\0';
+    }
+}
+
+static int get_user_service(pam_handle_t *pamh, const char **user, const char **service) {
+    if (pam_get_user(pamh, user, NULL) != PAM_SUCCESS || !valid_name(*user))
+        return -1;
+    const void *svc = NULL;
+    *service = "desconocido";
+    if (pam_get_item(pamh, PAM_SERVICE, &svc) == PAM_SUCCESS && valid_name((const char *)svc))
+        *service = (const char *)svc;
+    return 0;
+}
+
+/*
+ * mode=notify (gdm-password): avisa al móvil y vuelve enseguida, para que la contraseña
+ * siga disponible en paralelo. Si el móvil aprueba, el servicio emite un token que GNOME
+ * canjea por el servicio gdm-ovirtcred (mode=token).
+ */
+static int do_notify(pam_handle_t *pamh, const struct opts *o, int quiet) {
+    const char *user, *service;
+    if (get_user_service(pamh, &user, &service) != 0)
+        return PAM_IGNORE;
+    char req[256];
+    int n = snprintf(req, sizeof(req), "{\"cmd\":\"notify\",\"user\":\"%s\",\"service\":\"%s\",\"timeout_s\":%d}\n",
+                     user, service, o->timeout);
+    if (n < 0 || (size_t)n >= sizeof(req))
+        return PAM_IGNORE;
+    int fd = ctl_open(pamh, o, req, (size_t)n);
+    if (fd < 0)
+        return PAM_IGNORE;
+    struct reader r = {.fd = fd, .len = 0};
+    char line[2048];
+    if (next_line(&r, line, sizeof(line), now_ms() + 3000) == 0 && STARTS(line, "{\"event\":\"pending\"") && !quiet) {
+        char code[7];
+        read_code(line, code);
+        if (strstr(line, "\"devices\":0") != NULL)
+            pam_info(pamh, "Escribe tu contraseña o aprueba en tu móvil cuando se conecte (código %s)", code);
+        else
+            pam_info(pamh, "Escribe tu contraseña o aprueba en tu móvil · código %s", code);
+    }
+    close(fd);
+    return PAM_IGNORE;
+}
+
+/* Token: solo letras, cifras, «-» y «_» (base64url), para poder ponerlo en JSON sin escapar. */
+static int valid_token(const char *t) {
+    size_t n = t ? strlen(t) : 0;
+    return n >= 16 && n <= 64 && strspn(t, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") == n;
+}
+
+/*
+ * mode=token (gdm-ovirtcred): GNOME responde a la pregunta con el token que recibió por
+ * D-Bus. El servicio lo canjea (un solo uso, 30 s) y dice de qué usuario es.
+ */
+static int do_token(pam_handle_t *pamh, const struct opts *o) {
+    char *token = NULL;
+    if (pam_prompt(pamh, PAM_PROMPT_ECHO_OFF, &token, "Token de MobileLogin:") != PAM_SUCCESS || !valid_token(token)) {
+        free(token);
+        return PAM_AUTH_ERR;
+    }
+    char req[160];
+    int n = snprintf(req, sizeof(req), "{\"cmd\":\"redeem\",\"token\":\"%s\"}\n", token);
+    memset(token, 0, strlen(token));
+    free(token);
+    if (n < 0 || (size_t)n >= sizeof(req))
+        return PAM_AUTH_ERR;
+    int fd = ctl_open(pamh, o, req, (size_t)n);
+    memset(req, 0, sizeof(req));
+    if (fd < 0)
+        return PAM_AUTH_ERR;
+    struct reader r = {.fd = fd, .len = 0};
+    char line[2048];
+    int rc = PAM_AUTH_ERR;
+    if (next_line(&r, line, sizeof(line), now_ms() + 5000) == 0 && STARTS(line, "{\"event\":\"redeemed\",\"user\":\"")) {
+        char user[64];
+        const char *u = line + sizeof("{\"event\":\"redeemed\",\"user\":\"") - 1;
+        size_t len = strcspn(u, "\"");
+        if (len < sizeof(user)) {
+            memcpy(user, u, len);
+            user[len] = '\0';
+            const void *cur = NULL;
+            if (!valid_name(user)) {
+                rc = PAM_AUTH_ERR;
+            } else if (pam_get_item(pamh, PAM_USER, &cur) == PAM_SUCCESS && cur != NULL && *(const char *)cur) {
+                /* Pantalla de bloqueo: el usuario ya está fijado y debe coincidir. */
+                rc = strcmp((const char *)cur, user) == 0 ? PAM_SUCCESS : PAM_AUTH_ERR;
+            } else {
+                /* Pantalla de inicio: el token dice quién entra. */
+                rc = pam_set_item(pamh, PAM_USER, user) == PAM_SUCCESS ? PAM_SUCCESS : PAM_AUTH_ERR;
+            }
+            pam_syslog(pamh, LOG_NOTICE, "token de %s: %s", user, rc == PAM_SUCCESS ? "aceptado" : "rechazado");
+        }
+    } else {
+        pam_syslog(pamh, LOG_NOTICE, "token rechazado por el servicio");
+    }
+    close(fd);
+    return rc;
+}
+
+/* mode=wait (sudo, pruebas): espera la aprobación bloqueando la conversación. */
+static int do_wait(pam_handle_t *pamh, const struct opts *o, int quiet) {
+    const char *user, *service;
+    if (get_user_service(pamh, &user, &service) != 0)
+        return PAM_IGNORE;
+    int timeout = o->timeout > 120 ? 120 : o->timeout;
+    char req[256];
+    int n = snprintf(req, sizeof(req),
+                     "{\"cmd\":\"authenticate\",\"user\":\"%s\",\"service\":\"%s\",\"timeout_s\":%d}\n",
+                     user, service, timeout);
+    if (n < 0 || (size_t)n >= sizeof(req))
+        return PAM_IGNORE;
+    int fd = ctl_open(pamh, o, req, (size_t)n);
+    if (fd < 0)
+        return PAM_IGNORE;
+
+    struct reader r = {.fd = fd, .len = 0};
+    long deadline = now_ms() + (long)(timeout + 5) * 1000L;
+    char line[2048];
+    int rc = PAM_IGNORE;
+    const char *outcome = "sin respuesta";
+
+    while (next_line(&r, line, sizeof(line), deadline) == 0) {
+        if (STARTS(line, "{\"event\":\"pending\"")) {
+            char code[7];
+            read_code(line, code);
+            if (!quiet)
+                pam_info(pamh, "Aprueba el acceso en tu móvil · código %s (o espera %d s para usar la contraseña)",
+                         code, timeout);
+            continue;
+        }
+        if (STARTS(line, "{\"event\":\"result\",\"outcome\":\"approved\"")) {
+            rc = PAM_SUCCESS;
+            outcome = "aprobado";
+        } else if (STARTS(line, "{\"event\":\"result\",\"outcome\":\"denied\"")) {
+            rc = PAM_AUTH_ERR;
+            outcome = "rechazado en el móvil";
+            if (!quiet)
+                pam_info(pamh, "Acceso rechazado en el móvil. Puedes usar la contraseña.");
+        } else if (STARTS(line, "{\"event\":\"result\",\"outcome\":\"expired\"")) {
+            rc = PAM_AUTH_ERR;
+            outcome = "caducado";
+        } else if (STARTS(line, "{\"event\":\"result\",\"outcome\":\"no_device\"")) {
+            rc = PAM_IGNORE;
+            outcome = "sin móvil conectado";
+        } else {
+            rc = PAM_IGNORE;
+            outcome = "respuesta no reconocida";
+        }
+        break;
+    }
+    close(fd);
+    pam_syslog(pamh, LOG_NOTICE, "usuario %s, servicio %s: %s", user, service, outcome);
+    return rc;
+}
+
+PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv) {
+    struct opts o = parse_opts(pamh, argc, argv);
+    int quiet = (flags & PAM_SILENT) != 0;
+    if (strcmp(o.mode, "notify") == 0)
+        return do_notify(pamh, &o, quiet);
+    if (strcmp(o.mode, "token") == 0)
+        return do_token(pamh, &o);
+    return do_wait(pamh, &o, quiet);
+}
+
+/*
+ * Tras una autenticación correcta (por ejemplo, con la contraseña), en mode=notify se
+ * cancela el aviso pendiente para que desaparezca del móvil.
+ */
+PAM_EXTERN int pam_sm_setcred(pam_handle_t *pamh, int flags, int argc, const char **argv) {
+    struct opts o = parse_opts(pamh, argc, argv);
+    if (strcmp(o.mode, "notify") != 0)
+        return PAM_SUCCESS;
+    /* Solo tras entrar de verdad: GDM también llama con PAM_DELETE_CRED al descartar una
+     * conversación, y eso no debe cancelar el aviso del móvil. */
+    if (!(flags & (PAM_ESTABLISH_CRED | PAM_REINITIALIZE_CRED | PAM_REFRESH_CRED)))
+        return PAM_SUCCESS;
+    const char *user = NULL;
+    if (pam_get_item(pamh, PAM_USER, (const void **)&user) != PAM_SUCCESS || !valid_name(user))
+        return PAM_SUCCESS;
+    char req[128];
+    int n = snprintf(req, sizeof(req), "{\"cmd\":\"cancel\",\"user\":\"%s\"}\n", user);
+    if (n > 0 && (size_t)n < sizeof(req)) {
+        int fd = ctl_open(pamh, &o, req, (size_t)n);
+        if (fd >= 0) {
+            struct reader r = {.fd = fd, .len = 0};
+            char line[256];
+            (void)next_line(&r, line, sizeof(line), now_ms() + 2000);
+            close(fd);
+        }
+    }
+    return PAM_SUCCESS;
+}

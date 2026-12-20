@@ -1,0 +1,6 @@
+#%PAM-1.0
+# Servicio PAM de pruebas de MobileLogin (no lo usa ningún programa del sistema).
+# Igual que gdm-password: primero el móvil y, si no aprueba, la contraseña.
+auth    [success=done default=ignore]   pam_mobilelogin.so timeout=10 debug
+@include common-auth
+@include common-account

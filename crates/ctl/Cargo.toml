@@ -1,0 +1,18 @@
+[package]
+name = "mobilelogin-ctl"
+description = "Herramienta de administración de MobileLogin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mobilelogin-proto.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+futures.workspace = true
+libc.workspace = true
+qrcode.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true

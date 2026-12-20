@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Prueba de extremo a extremo de la Fase 1 (sin PAM). Se ejecuta en la VM, sin root.
+# Arranca un servicio con una base de datos temporal y comprueba con el móvil simulado:
+# aprobación, repetición, rechazo, sin móvil, caducidad, otro usuario, firma ajena y revocación.
+set -uo pipefail
+
+B="${B:-$HOME/mobilelogin/target/debug}"
+T="$(mktemp -d)"
+SOCK="$T/ctl.sock" DB="$T/db.sqlite" ST="$T/sim.json" PORT=47299 U="$(whoami)"
+FALLOS=0
+
+limpiar() { kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$T"; }
+trap limpiar EXIT
+
+ctl() { "$B/mobilelogin-ctl" --socket "$SOCK" "$@"; }
+sim() { "$B/phone-sim" --state "$ST" "$@"; }
+bien() { echo "  ✔ $*"; }
+mal() { echo "  ✘ $*"; FALLOS=$((FALLOS + 1)); }
+titulo() { echo; echo "== $*"; }
+
+"$B/mobilelogind" --db "$DB" --socket "$SOCK" --listen "127.0.0.1:$PORT" --host-name vm-pruebas --allow-unattested 2>"$T/daemon.log" &
+for _ in $(seq 50); do [[ -S "$SOCK" ]] && break; sleep 0.1; done
+
+titulo "1. Emparejamiento"
+PAY="$(ctl pair --user "$U" --json)"
+sim pair --payload "$PAY" --name "Simulador" && bien "móvil emparejado" || mal "emparejamiento"
+sim pair --payload "$PAY" --name "Copia" --state "$T/otro.json" >/dev/null 2>&1 \
+  && mal "el mismo QR sirvió dos veces" || bien "el QR no se puede reutilizar"
+
+titulo "2. Aprobación con huella"
+sim listen --auto approve --capture "$T/cap.json" --once > "$T/sim1.log" & S=$!
+sleep 0.5
+ctl test --user "$U" --timeout 10 && bien "acceso aprobado" || mal "la aprobación no funcionó"
+wait $S
+
+titulo "3. Repetición de una firma capturada"
+sim replay --file "$T/cap.json" && bien "repetición rechazada" || mal "¡la repetición fue aceptada!"
+
+titulo "4. Rechazo en el móvil"
+sim listen --auto deny --once > "$T/sim2.log" & S=$!
+sleep 0.5
+ctl test --user "$U" --timeout 10 && mal "un rechazo dio acceso" || bien "acceso denegado"
+wait $S
+
+titulo "5. Sin móvil conectado"
+INI=$(date +%s)
+ctl test --user "$U" --timeout 10 && mal "acceso sin móvil" || true
+(( $(date +%s) - INI <= 2 )) && bien "responde al instante para pasar a la contraseña" || mal "tardó demasiado sin móvil"
+
+titulo "6. Caducidad"
+sim listen --auto ignore > "$T/sim3.log" & S=$!
+sleep 0.5
+ctl test --user "$U" --timeout 3 && mal "acceso sin respuesta" || bien "la solicitud caduca y no da acceso"
+kill $S; wait $S 2>/dev/null
+
+titulo "7. Firma antigua aplicada a una solicitud nueva y pendiente"
+sim listen --auto approve --once --reuse-signature "$T/cap.json" > "$T/sim4.log" & S=$!
+sleep 0.5
+ctl test --user "$U" --timeout 3 && mal "¡una firma antigua dio acceso!" || bien "acceso denegado"
+wait $S && mal "el PC aceptó la firma antigua" || bien "el PC rechazó la firma antigua: $(grep -o 'rechazada (.*)' "$T/sim4.log")"
+
+titulo "8. El móvil no aprueba a otro usuario"
+sim listen --auto approve --once > "$T/sim5.log" 2>&1 & S=$!
+sleep 0.5
+ctl test --user root --timeout 3 && mal "aprobó acceso a root" || bien "no hay móvil para root: denegado"
+kill $S 2>/dev/null; wait $S 2>/dev/null
+
+titulo "9. Revocación"
+DEV="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["device_id"])' "$ST")"
+sim listen --auto approve > "$T/sim6.log" 2>&1 & S=$!
+sleep 0.5
+ctl revoke "$DEV" && bien "dispositivo revocado"
+sleep 0.3
+kill -0 $S 2>/dev/null && mal "la conexión del móvil revocado sigue abierta" || bien "se cerró la conexión del móvil revocado"
+ctl test --user "$U" --timeout 3 && mal "un móvil revocado dio acceso" || bien "sin acceso tras revocar"
+sim listen --auto approve --once >/dev/null 2>&1 && mal "el móvil revocado pudo reconectar" || bien "el móvil revocado no puede reconectar"
+
+titulo "10. PC impostor (otro certificado en otra dirección)"
+"$B/mobilelogind" --db "$T/impostor.sqlite" --socket "$T/ctl2.sock" --listen "127.0.0.1:$((PORT - 1))" --allow-unattested 2>/dev/null &
+for _ in $(seq 50); do [[ -S "$T/ctl2.sock" ]] && break; sleep 0.1; done
+python3 - "$ST" "$T/sim-impostor.json" "$((PORT - 1))" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1])); s["port"] = int(sys.argv[3])
+json.dump(s, open(sys.argv[2], "w"))
+PY
+SALIDA="$("$B/phone-sim" --state "$T/sim-impostor.json" listen --auto approve --once 2>&1)"
+grep -q "certificado del PC no coincide" <<<"$SALIDA" \
+  && bien "el móvil se niega a hablar con un PC que no es el emparejado" \
+  || mal "el móvil aceptó un PC impostor: $SALIDA"
+
+titulo "11. Cliente sin cifrar"
+RESP="$(timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/$PORT; printf '{\"type\":\"login\",\"device_id\":\"x\",\"proof\":\"x\"}\n' >&3; cat <&3" 2>/dev/null | head -c 200 | tr -d '\0')"
+grep -q "server_hello" <<<"$RESP" \
+  && mal "el servicio habló en claro: $RESP" \
+  || bien "el servicio no responde nada legible sin TLS"
+grep -q "TLS rechazado" "$T/daemon.log" && bien "el servicio registró el intento sin TLS" || mal "no quedó registro del intento sin TLS"
+
+titulo "12. Servicio en modo normal: exige atestación de hardware"
+"$B/mobilelogind" --db "$T/estricto.sqlite" --socket "$T/ctl3.sock" --listen "127.0.0.1:$((PORT - 2))" 2>/dev/null &
+for _ in $(seq 50); do [[ -S "$T/ctl3.sock" ]] && break; sleep 0.1; done
+PAY3="$("$B/mobilelogin-ctl" --socket "$T/ctl3.sock" pair --user "$U" --json)"
+SALIDA="$("$B/phone-sim" --state "$T/sim-estricto.json" pair --payload "$PAY3" 2>&1)"
+grep -q "no envió la atestación" <<<"$SALIDA" \
+  && bien "un móvil sin atestación de hardware no se puede emparejar" \
+  || mal "se emparejó un móvil sin atestación: $SALIDA"
+
+titulo "Auditoría"
+ctl audit --limit 60
+
+echo
+if (( FALLOS == 0 )); then echo "RESULTADO: todas las pruebas correctas"; else echo "RESULTADO: $FALLOS prueba(s) fallida(s)"; fi
+exit $(( FALLOS > 0 ))

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Inicio de sesión con el móvil
+GenericName=MobileLogin
+Comment=Entra en Ubuntu aprobando con la huella en tu móvil
+Exec=/usr/bin/mobilelogin-settings
+Icon=phone
+Terminal=false
+Categories=GNOME;GTK;Settings;Security;
+Keywords=móvil;huella;login;inicio;sesión;android;MobileLogin;
+StartupNotify=true

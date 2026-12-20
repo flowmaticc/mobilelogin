@@ -1,0 +1,60 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Activa o desactiva MobileLogin en el login y el desbloqueo de GDM.
+#   mobilelogin-gdm status   → imprime «on» u «off» (no necesita root)
+#   mobilelogin-gdm on|off   → root (la interfaz lo ejecuta con pkexec)
+# Solo inserta o quita UNA línea antes de «@include common-auth». La contraseña
+# sigue funcionando siempre como alternativa. Antes del primer cambio guarda una
+# copia exacta del fichero original.
+set -eu
+F=/etc/pam.d/gdm-password
+BAK=/etc/pam.d/gdm-password.orig-mobilelogin
+LINE='auth    optional        pam_mobilelogin.so mode=notify timeout=60'
+OVIRT=/etc/pam.d/gdm-ovirtcred
+OVIRT_SRC=/usr/share/mobilelogin/gdm-ovirtcred
+MOD="$(ls /usr/lib/*/security/pam_mobilelogin.so /lib/*/security/pam_mobilelogin.so 2>/dev/null | head -n1)"
+
+status() { if grep -q pam_mobilelogin.so "$F"; then echo on; else echo off; fi; }
+
+case "${1:-}" in
+  status)
+    status
+    ;;
+  on)
+    [ "$(id -u)" = 0 ] || { echo "Hace falta root" >&2; exit 1; }
+    [ -n "$MOD" ] && [ -f "$MOD" ] || { echo "Falta el módulo PAM pam_mobilelogin.so" >&2; exit 1; }
+    # Servicio que usa GNOME para canjear la aprobación del móvil (no se pisa uno ajeno).
+    if [ -f "$OVIRT" ] && ! grep -q pam_mobilelogin.so "$OVIRT"; then
+      echo "$OVIRT ya existe y no es de MobileLogin; no se modifica" >&2; exit 1
+    fi
+    install -m 0644 -o root -g root "$OVIRT_SRC" "$OVIRT"
+    # Versiones anteriores ponían una línea distinta: se quita antes de añadir la actual.
+    if grep -q pam_mobilelogin.so "$F" && ! grep -qF "$LINE" "$F"; then
+      TMP="$(mktemp)"; grep -v 'pam_mobilelogin.so' "$F" > "$TMP"; install -m 0644 -o root -g root "$TMP" "$F"; rm -f "$TMP"
+    fi
+    [ "$(status)" = on ] && exit 0
+    [ "$(grep -c '^@include common-auth' "$F")" = 1 ] || { echo "$F no tiene la forma esperada; no se modifica" >&2; exit 1; }
+    [ -f "$BAK" ] || cp -a "$F" "$BAK"
+    TMP="$(mktemp)"
+    awk -v l="$LINE" '/^@include common-auth/ { print l } { print }' "$F" > "$TMP"
+    install -m 0644 -o root -g root "$TMP" "$F"
+    rm -f "$TMP"
+    status
+    ;;
+  off)
+    [ "$(id -u)" = 0 ] || { echo "Hace falta root" >&2; exit 1; }
+    if [ -f "$OVIRT" ] && grep -q pam_mobilelogin.so "$OVIRT"; then rm -f "$OVIRT"; fi
+    [ "$(status)" = off ] && exit 0
+    TMP="$(mktemp)"
+    grep -v 'pam_mobilelogin.so' "$F" > "$TMP"
+    install -m 0644 -o root -g root "$TMP" "$F"
+    rm -f "$TMP"
+    # Si el resultado es idéntico a la copia original, se restaura tal cual.
+    if [ -f "$BAK" ] && cmp -s "$F" "$BAK"; then cp -a "$BAK" "$F"; fi
+    status
+    ;;
+  *)
+    echo "Uso: $0 status|on|off" >&2
+    exit 2
+    ;;
+esac

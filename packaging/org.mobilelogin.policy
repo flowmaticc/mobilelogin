@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  Permisos de MobileLogin. La aplicación de configuración ejecuta estas dos
+  herramientas con pkexec: GNOME pide la contraseña de administrador una vez y
+  la recuerda unos minutos (auth_admin_keep).
+-->
+<policyconfig>
+  <vendor>MobileLogin</vendor>
+
+  <action id="org.mobilelogin.manage">
+    <description>Gestionar los móviles que pueden iniciar sesión</description>
+    <message>Para añadir, ver o quitar móviles que pueden iniciar sesión en este equipo se necesita autenticarse</message>
+    <icon_name>phone-symbolic</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/sbin/mobilelogin-ctl</annotate>
+  </action>
+
+  <action id="org.mobilelogin.gdm">
+    <description>Activar o desactivar el inicio de sesión con el móvil</description>
+    <message>Para cambiar cómo se inicia sesión en este equipo se necesita autenticarse</message>
+    <icon_name>phone-symbolic</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/sbin/mobilelogin-gdm</annotate>
+  </action>
+</policyconfig>

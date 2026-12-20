@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""MobileLogin · configuración del inicio de sesión con el móvil (GTK4 + libadwaita).
+
+La aplicación no guarda nada ni habla con la red: todo lo hace a través de
+mobilelogin-ctl y mobilelogin-gdm. Ver y quitar tus propios móviles no necesita
+contraseña; añadir un móvil o activar el inicio de sesión sí (pkexec / polkit).
+"""
+
+import json
+import os
+import pwd
+import time
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+
+APP_ID = "org.mobilelogin.Settings"
+CTL = "/usr/sbin/mobilelogin-ctl"
+GDM = "/usr/sbin/mobilelogin-gdm"
+USER = pwd.getpwuid(os.getuid()).pw_name
+
+
+def project():
+    """Datos del proyecto que escribe el paquete (repositorio de descarga, versión)."""
+    try:
+        with open("/usr/share/mobilelogin/project.json") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+PROJECT = project()
+REPO = PROJECT.get("repo", "flowmaticc/mobilelogin")
+APK_URL = f"https://github.com/{REPO}/releases/latest/download/MobileLogin.apk"
+
+# Eventos de la auditoría que interesan al usuario, en lenguaje llano.
+EVENTS = {
+    "request_consumed": ("Acceso aprobado con el móvil", "emblem-ok-symbolic"),
+    "request_denied": ("Acceso rechazado en el móvil", "action-unavailable-symbolic"),
+    "request_expired": ("Sin respuesta del móvil: se pidió la contraseña", "alarm-symbolic"),
+    "request_no_device": ("Móvil no conectado: se pidió la contraseña", "network-offline-symbolic"),
+    "device_paired": ("Móvil añadido", "list-add-symbolic"),
+    "device_revoked": ("Móvil quitado", "list-remove-symbolic"),
+    "decision_rejected": ("Respuesta rechazada por seguridad", "dialog-warning-symbolic"),
+    "login_failed": ("Conexión rechazada de un móvil no autorizado", "dialog-warning-symbolic"),
+}
+
+
+def ago(ts: int) -> str:
+    d = max(0, int(time.time()) - int(ts))
+    if d < 60:
+        return "hace un momento"
+    if d < 3600:
+        return f"hace {d // 60} min"
+    if d < 86400:
+        return f"hace {d // 3600} h"
+    return f"hace {d // 86400} días"
+
+
+def run(argv, done):
+    """Ejecuta un programa sin bloquear la interfaz. done(ok, salida, error)."""
+    try:
+        proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
+    except GLib.Error as e:
+        done(False, "", e.message)
+        return
+
+    def finished(p, res):
+        try:
+            _, out, err = p.communicate_utf8_finish(res)
+        except GLib.Error as e:
+            done(False, "", e.message)
+            return
+        done(p.get_successful(), out or "", err or "")
+
+    proc.communicate_utf8_async(None, None, finished)
+
+
+def friendly_error(err: str) -> str:
+    err = (err or "").strip()
+    if "no se pudo conectar con el servicio" in err:
+        return "El servicio MobileLogin no está en marcha."
+    if err.startswith("Error: "):
+        err = err[7:]
+    return err or "No se pudo completar la operación."
+
+
+class PairDialog(Adw.Dialog):
+    """Muestra el QR de emparejamiento y espera a que aparezca el móvil nuevo."""
+
+    def __init__(self, window, data, known_ids):
+        super().__init__(title="Añadir móvil", content_width=440)
+        self.window = window
+        self.known = set(known_ids)
+        self.deadline = time.time() + int(data.get("expires_in", 300))
+
+        view = Adw.ToolbarView()
+        view.add_top_bar(Adw.HeaderBar())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                      margin_top=12, margin_bottom=24, margin_start=24, margin_end=24)
+
+        steps = Gtk.Label(wrap=True, xalign=0, use_markup=True, label=(
+            "<b>1.</b> Instala la app <b>MobileLogin</b> en tu Android.\n"
+            "<b>2.</b> Abre la <b>cámara</b> del móvil y apunta a este código.\n"
+            "<b>3.</b> Toca el enlace, pulsa <b>Emparejar</b> y pon tu <b>huella</b>."))
+        box.append(steps)
+
+        texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(data["svg"].encode()))
+        qr = Gtk.Picture.new_for_paintable(texture)
+        qr.set_size_request(300, 300)
+        qr.set_can_shrink(True)
+        frame = Gtk.Frame(child=qr, halign=Gtk.Align.CENTER)
+        frame.add_css_class("card")
+        box.append(frame)
+
+        self.countdown = Gtk.Label(css_classes=["dim-label"])
+        box.append(self.countdown)
+
+        pin = data["tls_pin"]
+        pin_text = " ".join(pin[i:i + 4] for i in range(0, 16, 4)) + " …"
+        expander = Gtk.Expander(label="Comprobación de seguridad")
+        expander.set_child(Gtk.Label(
+            wrap=True, xalign=0, selectable=True,
+            label=("El móvil mostrará la huella de este equipo. Debe empezar por:\n"
+                   f"{pin_text}")))
+        box.append(expander)
+
+        view.set_content(box)
+        self.set_child(view)
+        self.timer = GLib.timeout_add_seconds(2, self.poll)
+        self.tick()
+        self.connect("closed", lambda *_: GLib.source_remove(self.timer))
+
+    def tick(self):
+        left = int(self.deadline - time.time())
+        if left <= 0:
+            self.countdown.set_label("El código ha caducado. Cierra y vuelve a pulsar «Añadir móvil».")
+            return False
+        self.countdown.set_label(f"El código caduca en {left // 60}:{left % 60:02d}")
+        return True
+
+    def poll(self):
+        if not self.tick():
+            return False
+
+        def got(ok, out, _err):
+            if not ok:
+                return
+            new = [d for d in json.loads(out) if d["id"] not in self.known and not d.get("revoked_at")]
+            if new:
+                self.window.toast(f"«{new[0]['name']}» añadido. Ya puedes iniciar sesión con él.")
+                self.window.reload()
+                self.close()
+
+        run([CTL, "devices", "--json"], got)
+        return True
+
+
+class ApkDialog(Adw.Dialog):
+    """QR para descargar la última versión de la app de Android."""
+
+    def __init__(self, svg):
+        super().__init__(title="App para Android", content_width=420)
+        view = Adw.ToolbarView()
+        view.add_top_bar(Adw.HeaderBar())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                      margin_top=12, margin_bottom=24, margin_start=24, margin_end=24)
+        box.append(Gtk.Label(wrap=True, xalign=0, use_markup=True, label=(
+            "Escanea este código con la <b>cámara</b> de tu Android para descargar "
+            "la última versión de <b>MobileLogin</b>.\n"
+            "Si Android lo pide, permite instalar apps de este origen.")))
+        texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(svg.encode()))
+        qr = Gtk.Picture.new_for_paintable(texture)
+        qr.set_size_request(280, 280)
+        frame = Gtk.Frame(child=qr, halign=Gtk.Align.CENTER)
+        frame.add_css_class("card")
+        box.append(frame)
+        box.append(Gtk.Label(label=APK_URL, wrap=True, selectable=True, css_classes=["dim-label", "caption"]))
+        view.set_content(box)
+        self.set_child(view)
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Inicio de sesión con el móvil",
+                         default_width=600, default_height=760)
+        self.devices = []
+        self.device_rows = []
+        self.activity_rows = []
+        self.switch_busy = False
+
+        self.toasts = Adw.ToastOverlay()
+        view = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Actualizar")
+        refresh.connect("clicked", lambda *_: self.reload())
+        header.pack_end(refresh)
+        view.add_top_bar(header)
+
+        page = Adw.PreferencesPage()
+
+        # --- Estado
+        status = Adw.PreferencesGroup(
+            title="Estado",
+            description="Tu contraseña sigue funcionando siempre: si el móvil no responde, se te pedirá como siempre.")
+        self.service_row = Adw.ActionRow(title="Servicio", subtitle="Comprobando…")
+        self.service_icon = Gtk.Image(icon_name="content-loading-symbolic")
+        self.service_row.add_prefix(self.service_icon)
+        status.add(self.service_row)
+        self.switch = Adw.SwitchRow(
+            title="Iniciar sesión con el móvil",
+            subtitle="Al entrar en Ubuntu o desbloquearlo, el móvil te pedirá la huella")
+        self.switch.connect("notify::active", self.on_switch)
+        status.add(self.switch)
+        page.add(status)
+
+        # --- App del móvil
+        apk = Adw.PreferencesGroup(title="App para Android")
+        apk_row = Adw.ActionRow(title="Descarga MobileLogin en tu móvil",
+                                subtitle="Android 10 o superior, con huella")
+        apk_row.add_prefix(Gtk.Image(icon_name="folder-download-symbolic"))
+        apk_btn = Gtk.Button(label="Mostrar QR", valign=Gtk.Align.CENTER)
+        apk_btn.connect("clicked", self.on_apk)
+        apk_row.add_suffix(apk_btn)
+        apk.add(apk_row)
+        page.add(apk)
+
+        # --- Móviles
+        self.devices_group = Adw.PreferencesGroup(
+            title="Tus móviles",
+            description=f"Móviles que pueden aprobar el acceso de «{USER}»")
+        add = Gtk.Button(label="Añadir móvil", valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
+        add.connect("clicked", self.on_add)
+        self.devices_group.set_header_suffix(add)
+        self.empty_row = Adw.ActionRow(title="Todavía no hay ningún móvil",
+                                       subtitle="Pulsa «Añadir móvil» para empezar")
+        page.add(self.devices_group)
+
+        # --- Actividad
+        self.activity_group = Adw.PreferencesGroup(title="Actividad reciente")
+        page.add(self.activity_group)
+
+        view.set_content(page)
+        self.toasts.set_child(view)
+        self.set_content(self.toasts)
+        self.reload()
+        GLib.timeout_add_seconds(10, lambda: (self.reload(), True)[1])
+
+    # ------------------------------------------------------------ utilidades
+
+    def toast(self, text):
+        self.toasts.add_toast(Adw.Toast(title=text, timeout=4))
+
+    def reload(self):
+        run(["systemctl", "is-active", "mobilelogind"], self.got_service)
+        run([GDM, "status"], self.got_gdm)
+        run([CTL, "devices", "--json"], self.got_devices)
+        run([CTL, "audit", "--json", "--limit", "60"], self.got_audit)
+
+    # ------------------------------------------------------------ estado
+
+    def got_service(self, ok, out, _err):
+        active = ok and out.strip() == "active"
+        self.service_row.set_subtitle("En marcha" if active else "Detenido: el móvil no podrá aprobar accesos")
+        self.service_icon.set_from_icon_name("emblem-ok-symbolic" if active else "dialog-warning-symbolic")
+
+    def got_gdm(self, ok, out, _err):
+        self.switch_busy = True
+        self.switch.set_active(ok and out.strip() == "on")
+        self.switch_busy = False
+
+    def on_switch(self, row, _pspec):
+        if self.switch_busy:
+            return
+        want = row.get_active()
+        row.set_sensitive(False)
+
+        def done(ok, out, err):
+            row.set_sensitive(True)
+            if ok:
+                self.toast("Inicio de sesión con el móvil activado" if want
+                           else "Inicio de sesión con el móvil desactivado")
+            else:
+                if "126" not in err:  # 126 = autenticación cancelada
+                    self.toast(friendly_error(err))
+            run([GDM, "status"], self.got_gdm)
+
+        run(["pkexec", GDM, "on" if want else "off"], done)
+
+    # ------------------------------------------------------------ móviles
+
+    def got_devices(self, ok, out, err):
+        for r in self.device_rows:
+            self.devices_group.remove(r)
+        self.device_rows = []
+        if not ok:
+            row = Adw.ActionRow(title="No se pudo leer la lista", subtitle=friendly_error(err))
+            self.devices_group.add(row)
+            self.device_rows.append(row)
+            return
+        self.devices = json.loads(out)
+        active = [d for d in self.devices if not d.get("revoked_at")]
+        if not active:
+            self.devices_group.add(self.empty_row)
+            self.device_rows.append(self.empty_row)
+        for d in active:
+            where = "chip de seguridad StrongBox" if "StrongBox" in d["attestation"] else \
+                "simulador de pruebas" if "simulador" in d["attestation"] else "almacén seguro del móvil"
+            verified = " · verificado por Google" if "verificada por Google" in d["attestation"] else ""
+            row = Adw.ActionRow(title=d["name"], subtitle=f"Añadido {ago(d['created_at'])} · clave en {where}{verified}")
+            row.add_prefix(Gtk.Image(icon_name="phone-symbolic"))
+            btn = Gtk.Button(label="Quitar", valign=Gtk.Align.CENTER, css_classes=["destructive-action", "flat"])
+            btn.connect("clicked", self.on_revoke, d)
+            row.add_suffix(btn)
+            self.devices_group.add(row)
+            self.device_rows.append(row)
+
+    def on_revoke(self, _btn, d):
+        dlg = Adw.AlertDialog(
+            heading=f"¿Quitar «{d['name']}»?",
+            body="Ese móvil dejará de poder aprobar el acceso al instante. Podrás volver a añadirlo cuando quieras.")
+        dlg.add_response("cancel", "Cancelar")
+        dlg.add_response("revoke", "Quitar")
+        dlg.set_response_appearance("revoke", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.set_close_response("cancel")
+
+        def answered(_dlg, response):
+            if response != "revoke":
+                return
+
+            def done(ok, _out, err):
+                self.toast(f"«{d['name']}» quitado" if ok else friendly_error(err))
+                self.reload()
+
+            run([CTL, "revoke", d["id"]], done)
+
+        dlg.connect("response", answered)
+        dlg.present(self)
+
+    def on_apk(self, _btn):
+        def done(ok, out, err):
+            if ok:
+                ApkDialog(out).present(self)
+            else:
+                self.toast(friendly_error(err))
+
+        run([CTL, "qr", "--svg", APK_URL], done)
+
+    def on_add(self, btn):
+        btn.set_sensitive(False)
+        known = [d["id"] for d in self.devices]
+
+        def done(ok, out, err):
+            btn.set_sensitive(True)
+            if not ok:
+                if "126" not in err and "dismissed" not in err.lower():
+                    self.toast(friendly_error(err))
+                return
+            PairDialog(self, json.loads(out), known).present(self)
+
+        run(["pkexec", CTL, "pair", "--user", USER, "--gui"], done)
+
+    # ------------------------------------------------------------ actividad
+
+    def got_audit(self, ok, out, _err):
+        for r in self.activity_rows:
+            self.activity_group.remove(r)
+        self.activity_rows = []
+        entries = [e for e in (json.loads(out) if ok else []) if e["event"] in EVENTS][:10]
+        if not entries:
+            entries_row = Adw.ActionRow(title="Sin actividad todavía")
+            self.activity_group.add(entries_row)
+            self.activity_rows.append(entries_row)
+        names = {d["id"]: d["name"] for d in self.devices}
+        for e in entries:
+            title, icon = EVENTS[e["event"]]
+            extra = names.get(e.get("device_id") or "", "")
+            row = Adw.ActionRow(title=title, subtitle=ago(e["ts"]) + (f" · {extra}" if extra else ""))
+            row.add_prefix(Gtk.Image(icon_name=icon))
+            self.activity_group.add(row)
+            self.activity_rows.append(row)
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+
+    def do_activate(self):
+        win = self.props.active_window or Window(self)
+        win.present()
+
+
+if __name__ == "__main__":
+    raise SystemExit(App().run(None))

@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Anuncia este equipo en la red local (mDNS / DNS-SD) a través de avahi.
+
+El móvil lo usa para encontrar el PC si cambia de IP. El anuncio no da acceso a nada:
+el móvil solo acepta el equipo cuyo identificador y certificado TLS conoce.
+
+Uso normal (servicio del sistema): lee los datos con «mobilelogin-ctl info --json».
+Uso en pruebas: --id ID --pin HUELLA --name NOMBRE --port PUERTO.
+Avahi vuelve a anunciar solo cuando cambia la IP; si avahi se reinicia, este programa
+termina y systemd lo vuelve a arrancar.
+"""
+
+import argparse
+import json
+import subprocess
+import sys
+
+import gi
+
+from gi.repository import Gio, GLib  # noqa: E402
+
+SERVICE_TYPE = "_mobilelogin._tcp"
+IF_UNSPEC, PROTO_INET = -1, 0
+
+
+def from_ctl():
+    out = subprocess.run(["/usr/sbin/mobilelogin-ctl", "info", "--json"],
+                         check=True, capture_output=True, text=True).stdout
+    d = json.loads(out)
+    return d["host_id"], d["tls_pin"], d["host_name"], int(d["port"])
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--id")
+    p.add_argument("--pin")
+    p.add_argument("--name")
+    p.add_argument("--port", type=int)
+    a = p.parse_args()
+    host_id, pin, name, port = (a.id, a.pin, a.name, a.port) if a.id else from_ctl()
+
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+    server = Gio.DBusProxy.new_sync(bus, 0, None, "org.freedesktop.Avahi", "/",
+                                    "org.freedesktop.Avahi.Server", None)
+    path = server.call_sync("EntryGroupNew", None, 0, -1, None).unpack()[0]
+    group = Gio.DBusProxy.new_sync(bus, 0, None, "org.freedesktop.Avahi", path,
+                                   "org.freedesktop.Avahi.EntryGroup", None)
+    txt = [list(f"{k}={v}".encode()) for k, v in (("v", 1), ("id", host_id), ("pin", pin[:16]))]
+    group.call_sync("AddService", GLib.Variant(
+        "(iiussssqaay)", (IF_UNSPEC, PROTO_INET, 0, f"MobileLogin {name}"[:63], SERVICE_TYPE, "", "", port, txt)),
+        0, -1, None)
+    group.call_sync("Commit", None, 0, -1, None)
+    print(f"Anunciado {SERVICE_TYPE} en el puerto {port} (id {host_id})", flush=True)
+
+    loop = GLib.MainLoop()
+    # Si avahi desaparece, el anuncio se pierde: terminar para que systemd reinicie.
+    Gio.bus_watch_name_on_connection(bus, "org.freedesktop.Avahi", 0, None,
+                                     lambda *_: loop.quit())
+    loop.run()
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

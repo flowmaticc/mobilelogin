@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -e
+if [ "$1" = configure ]; then
+    systemctl daemon-reload || true
+    # Nueva política de D-Bus (nombre del gestor de credenciales de GNOME).
+    busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || true
+    systemctl enable mobilelogind mobilelogin-mdns mobilelogin-credentials >/dev/null 2>&1 || true
+    systemctl restart mobilelogind || true
+    systemctl restart mobilelogin-mdns mobilelogin-credentials || true
+    # Si el cortafuegos está activo, se abre solo lo necesario en la red local.
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+        ufw allow 47200/tcp comment 'MobileLogin' >/dev/null || true
+        ufw allow 5353/udp comment 'MobileLogin mDNS' >/dev/null || true
+    fi
+    # En una actualización, si el inicio de sesión con el móvil estaba activo, se renueva.
+    if [ "$(/usr/sbin/mobilelogin-gdm status 2>/dev/null)" = on ]; then
+        /usr/sbin/mobilelogin-gdm on >/dev/null || true
+    fi
+fi
+exit 0

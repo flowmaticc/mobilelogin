@@ -1,0 +1,19 @@
+[Unit]
+Description=MobileLogin: anuncia el equipo en la red local para que el móvil lo encuentre
+After=mobilelogind.service avahi-daemon.service
+Requires=mobilelogind.service
+Wants=avahi-daemon.service
+
+[Service]
+ExecStart=/usr/sbin/mobilelogin-mdns
+Restart=always
+RestartSec=5
+User=nobody
+Group=nogroup
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

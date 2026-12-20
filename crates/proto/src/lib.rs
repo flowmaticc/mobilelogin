@@ -1,0 +1,436 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Protocolo de MobileLogin.
+//!
+//! Todo lo que se firma se codifica de forma canónica: una etiqueta de dominio fija
+//! seguida de campos con prefijo de longitud. El PC nunca verifica una firma sobre
+//! datos que envía el móvil: reconstruye el mensaje desde su propia base de datos.
+
+use anyhow::{anyhow, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
+use p256::ecdsa::{
+    signature::{Signer, Verifier},
+    Signature, SigningKey, VerifyingKey,
+};
+use p256::pkcs8::{DecodePublicKey, EncodePublicKey};
+use rand_core::{OsRng, RngCore};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+pub const PROTOCOL_VERSION: u32 = 1;
+/// Tamaño máximo de una línea JSON en cualquier conexión.
+pub const MAX_LINE: usize = 64 * 1024;
+/// Validez de un código de emparejamiento, en segundos.
+pub const PAIRING_TTL: i64 = 300;
+
+const TAG_AUTH: &[u8] = b"MOBILELOGIN-AUTH-V1\0";
+const TAG_CONN: &[u8] = b"MOBILELOGIN-CONN-V1\0";
+const TAG_PAIR: &[u8] = b"MOBILELOGIN-PAIR-V1\0";
+
+// ---------------------------------------------------------------------------
+// Utilidades
+// ---------------------------------------------------------------------------
+
+/// Segundos desde la época Unix.
+pub fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn random_bytes(n: usize) -> Vec<u8> {
+    let mut b = vec![0u8; n];
+    OsRng.fill_bytes(&mut b);
+    b
+}
+
+pub fn random_hex(n: usize) -> String {
+    hex::encode(random_bytes(n))
+}
+
+/// Decodifica base64url sin relleno (por ejemplo, el nonce del servidor).
+pub fn unb64(s: &str) -> Result<Vec<u8>> {
+    B64.decode(s).map_err(|_| anyhow!("base64 no válido"))
+}
+
+pub fn random_b64(n: usize) -> String {
+    B64.encode(random_bytes(n))
+}
+
+pub fn sha256_hex(s: &str) -> String {
+    hex::encode(Sha256::digest(s.as_bytes()))
+}
+
+/// Protocolo ALPN del canal TLS móvil ↔ PC.
+pub const ALPN: &[u8] = b"mobilelogin/1";
+/// Nombre de servidor TLS fijo: la identidad del PC la da el certificado fijado, no un DNS.
+pub const TLS_SERVER_NAME: &str = "mobilelogin";
+
+/// Huella del certificado TLS del PC (SHA-256 del DER, en hexadecimal).
+/// Viaja en el QR y el móvil solo acepta un PC que presente ese certificado.
+pub fn cert_pin(cert_der: &[u8]) -> String {
+    hex::encode(Sha256::digest(cert_der))
+}
+
+/// Socket de control por defecto: `/run/mobilelogin` para root y el directorio de
+/// ejecución del usuario en los demás casos (prototipo sin privilegios).
+pub fn default_socket(uid: u32) -> PathBuf {
+    if uid == 0 {
+        return PathBuf::from(SYSTEM_SOCKET);
+    }
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("/tmp/mobilelogin-{uid}")));
+    base.join("mobilelogin").join("ctl.sock")
+}
+
+/// Socket del servicio del sistema.
+pub const SYSTEM_SOCKET: &str = "/run/mobilelogin/ctl.sock";
+
+/// Socket que usan los clientes: el del sistema si existe; si no, el del usuario.
+pub fn client_socket(uid: u32) -> PathBuf {
+    if Path::new(SYSTEM_SOCKET).exists() {
+        PathBuf::from(SYSTEM_SOCKET)
+    } else {
+        default_socket(uid)
+    }
+}
+
+fn put(buf: &mut Vec<u8>, field: &[u8]) {
+    buf.extend_from_slice(&(field.len() as u32).to_be_bytes());
+    buf.extend_from_slice(field);
+}
+
+// ---------------------------------------------------------------------------
+// Claves y firmas (ECDSA P-256 con SHA-256, igual que SHA256withECDSA en Android)
+// ---------------------------------------------------------------------------
+
+/// Acepta la clave pública como SubjectPublicKeyInfo DER (lo que entrega Android)
+/// o como punto SEC1, en base64url sin relleno.
+pub fn parse_public_key(b64: &str) -> Result<VerifyingKey> {
+    let raw = B64.decode(b64).map_err(|_| anyhow!("clave pública mal codificada"))?;
+    if let Ok(k) = VerifyingKey::from_public_key_der(&raw) {
+        return Ok(k);
+    }
+    VerifyingKey::from_sec1_bytes(&raw).map_err(|_| anyhow!("clave pública P-256 no válida"))
+}
+
+/// Verifica una firma ECDSA P-256 (DER o r‖s de 64 bytes) sobre `msg`.
+pub fn verify(pubkey_b64: &str, msg: &[u8], sig_b64: &str) -> Result<()> {
+    let key = parse_public_key(pubkey_b64)?;
+    let raw = B64.decode(sig_b64).map_err(|_| anyhow!("firma mal codificada"))?;
+    let sig = Signature::from_der(&raw)
+        .or_else(|_| Signature::from_slice(&raw))
+        .map_err(|_| anyhow!("formato de firma no válido"))?;
+    key.verify(msg, &sig).map_err(|_| anyhow!("la firma no corresponde"))
+}
+
+/// Firma DER en base64url. Solo la usa el móvil simulado: en Android firma Keystore.
+pub fn sign(key: &SigningKey, msg: &[u8]) -> String {
+    let sig: Signature = key.sign(msg);
+    B64.encode(sig.to_der().as_bytes())
+}
+
+pub fn public_key_b64(key: &SigningKey) -> String {
+    let der = key
+        .verifying_key()
+        .to_public_key_der()
+        .expect("una clave P-256 siempre se puede codificar");
+    B64.encode(der.as_bytes())
+}
+
+// ---------------------------------------------------------------------------
+// Mensajes firmados
+// ---------------------------------------------------------------------------
+
+/// Desafío de autenticación. Todos los campos entran en la firma.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuthChallenge {
+    pub request_id: String,
+    pub nonce: String,
+    pub host_id: String,
+    pub user: String,
+    pub service: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Approve,
+    Deny,
+}
+
+impl AuthChallenge {
+    fn body(&self) -> Vec<u8> {
+        let mut m = TAG_AUTH.to_vec();
+        put(&mut m, self.request_id.as_bytes());
+        put(&mut m, self.nonce.as_bytes());
+        put(&mut m, self.host_id.as_bytes());
+        put(&mut m, self.user.as_bytes());
+        put(&mut m, self.service.as_bytes());
+        m.extend_from_slice(&self.created_at.to_be_bytes());
+        m.extend_from_slice(&self.expires_at.to_be_bytes());
+        m
+    }
+
+    /// Bytes exactos que firma el móvil: el desafío más la decisión.
+    pub fn signed_message(&self, decision: Decision) -> Vec<u8> {
+        let mut m = self.body();
+        m.push(match decision {
+            Decision::Approve => 1,
+            Decision::Deny => 2,
+        });
+        m
+    }
+
+    /// Código de 6 cifras que se muestra en la pantalla del PC y en el móvil,
+    /// para que el usuario compruebe que aprueba la solicitud correcta.
+    pub fn display_code(&self) -> String {
+        let h = Sha256::digest(self.body());
+        let n = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) % 1_000_000;
+        format!("{n:06}")
+    }
+}
+
+/// Lo que firma la clave de conexión (sin biometría) para abrir una sesión.
+pub fn conn_message(host_id: &str, server_nonce: &str) -> Vec<u8> {
+    let mut m = TAG_CONN.to_vec();
+    put(&mut m, host_id.as_bytes());
+    put(&mut m, server_nonce.as_bytes());
+    m
+}
+
+/// Lo que firman ambas claves del móvil al emparejarse.
+pub fn pair_message(
+    host_id: &str,
+    server_nonce: &str,
+    secret: &str,
+    auth_pubkey: &str,
+    conn_pubkey: &str,
+) -> Vec<u8> {
+    let mut m = TAG_PAIR.to_vec();
+    put(&mut m, host_id.as_bytes());
+    put(&mut m, server_nonce.as_bytes());
+    put(&mut m, secret.as_bytes());
+    put(&mut m, auth_pubkey.as_bytes());
+    put(&mut m, conn_pubkey.as_bytes());
+    m
+}
+
+// ---------------------------------------------------------------------------
+// Mensajes de red (JSON, una línea por mensaje)
+// ---------------------------------------------------------------------------
+
+/// Contenido del QR de emparejamiento.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PairingPayload {
+    pub v: u32,
+    pub host_id: String,
+    pub host_name: String,
+    pub addr: String,
+    pub port: u16,
+    pub secret: String,
+    /// Huella del certificado TLS del PC (ver `cert_pin`).
+    pub tls_pin: String,
+}
+
+/// Prefijo del enlace de emparejamiento. La cámara del móvil abre la app con él.
+pub const PAIRING_URI_PREFIX: &str = "mobilelogin://pair?d=";
+
+impl PairingPayload {
+    /// Enlace que va en el QR: `mobilelogin://pair?d=<JSON en base64url>`.
+    pub fn to_uri(&self) -> String {
+        let json = serde_json::to_string(self).expect("el contenido del QR siempre se serializa");
+        format!("{PAIRING_URI_PREFIX}{}", B64.encode(json))
+    }
+
+    /// Acepta el enlace del QR o el JSON directamente.
+    pub fn parse(s: &str) -> Result<Self> {
+        let s = s.trim();
+        let json = match s.strip_prefix(PAIRING_URI_PREFIX) {
+            Some(d) => String::from_utf8(B64.decode(d).map_err(|_| anyhow!("enlace mal codificado"))?)?,
+            None => s.to_string(),
+        };
+        serde_json::from_str(&json).map_err(|_| anyhow!("contenido del QR no válido"))
+    }
+}
+
+/// PC → móvil.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToPhone {
+    ServerHello { v: u32, host_id: String, host_name: String, nonce: String },
+    Paired { device_id: String, user: String },
+    LoggedIn { device_id: String, user: String },
+    AuthRequest { challenge: AuthChallenge, host_name: String, code: String },
+    DecisionResult { request_id: String, accepted: bool, reason: String },
+    /// Respuesta al latido del móvil.
+    Pong,
+    /// La solicitud ya no hace falta (por ejemplo, se entró con la contraseña).
+    Cancel { request_id: String },
+    Error { message: String },
+}
+
+/// Móvil → PC.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FromPhone {
+    Pair {
+        v: u32,
+        secret: String,
+        device_name: String,
+        /// Clave que exige biometría en cada firma: solo firma decisiones.
+        auth_pubkey: String,
+        /// Clave sin biometría: solo abre la sesión con el PC.
+        conn_pubkey: String,
+        attestation: Option<String>,
+        conn_proof: String,
+        auth_proof: String,
+        /// Cadenas de atestación de Android Keystore (DER en base64url, hoja primero).
+        #[serde(default)]
+        auth_attestation: Option<Vec<String>>,
+        #[serde(default)]
+        conn_attestation: Option<Vec<String>>,
+    },
+    Login { device_id: String, proof: String },
+    Decision { request_id: String, decision: Decision, signature: String },
+    /// Latido: el móvil comprueba que la conexión sigue viva.
+    Ping,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Approved,
+    Denied,
+    Expired,
+    NoDevice,
+    Error,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub user: String,
+    pub attestation: String,
+    pub created_at: i64,
+    pub revoked_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AuditEntry {
+    pub ts: i64,
+    pub event: String,
+    pub user: Option<String>,
+    pub device_id: Option<String>,
+    pub request_id: Option<String>,
+    pub detail: Option<String>,
+}
+
+/// Herramienta de administración (y más adelante el módulo PAM) → servicio.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum CtlRequest {
+    PairStart { user: String, addr: Option<String> },
+    Devices,
+    Revoke { device_id: String },
+    Authenticate { user: String, service: String, timeout_s: u64 },
+    Audit { limit: u32 },
+    /// Datos públicos del equipo (para anunciarlo en la red local).
+    Info,
+    /// Pide la aprobación al móvil SIN esperar (login de GDM en paralelo con la contraseña).
+    /// Si el móvil aprueba, el servicio emite un token de un solo uso a los observadores.
+    Notify { user: String, service: String, timeout_s: u64 },
+    /// Canjea un token de un solo uso (módulo PAM en el servicio gdm-ovirtcred).
+    Redeem { token: String },
+    /// Cancela las solicitudes pendientes de un usuario (ya entró con la contraseña).
+    Cancel { user: String },
+    /// Conexión permanente que recibe los tokens emitidos (ayudante de D-Bus).
+    WatchTokens,
+}
+
+/// Servicio → herramienta de administración.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum CtlResponse {
+    Pairing { payload: PairingPayload, expires_in: i64 },
+    Devices { devices: Vec<DeviceInfo> },
+    Revoked { device_id: String },
+    Pending { request_id: String, code: String, devices: usize },
+    Result { outcome: Outcome, detail: String },
+    Audit { entries: Vec<AuditEntry> },
+    Info { host_id: String, host_name: String, tls_pin: String, port: u16 },
+    Redeemed { user: String },
+    Cancelled { count: usize },
+    /// Token de un solo uso emitido tras una aprobación sin bloqueo.
+    Token { token: String, user: String },
+    Error { message: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn challenge() -> AuthChallenge {
+        AuthChallenge {
+            request_id: random_hex(16),
+            nonce: random_b64(32),
+            host_id: "host".into(),
+            user: "ana".into(),
+            service: "gdm-password".into(),
+            created_at: 1_000,
+            expires_at: 1_060,
+        }
+    }
+
+    #[test]
+    fn firma_valida_se_acepta() {
+        let k = SigningKey::random(&mut OsRng);
+        let c = challenge();
+        let sig = sign(&k, &c.signed_message(Decision::Approve));
+        verify(&public_key_b64(&k), &c.signed_message(Decision::Approve), &sig).unwrap();
+    }
+
+    #[test]
+    fn firma_no_sirve_para_otra_decision_ni_otro_usuario_ni_otra_solicitud() {
+        let k = SigningKey::random(&mut OsRng);
+        let pk = public_key_b64(&k);
+        let c = challenge();
+        let sig = sign(&k, &c.signed_message(Decision::Deny));
+        assert!(verify(&pk, &c.signed_message(Decision::Approve), &sig).is_err());
+
+        let mut otro_usuario = c.clone();
+        otro_usuario.user = "root".into();
+        assert!(verify(&pk, &otro_usuario.signed_message(Decision::Deny), &sig).is_err());
+
+        let otra = challenge();
+        assert!(verify(&pk, &otra.signed_message(Decision::Deny), &sig).is_err());
+    }
+
+    #[test]
+    fn firma_de_otra_clave_se_rechaza() {
+        let k1 = SigningKey::random(&mut OsRng);
+        let k2 = SigningKey::random(&mut OsRng);
+        let c = challenge();
+        let sig = sign(&k2, &c.signed_message(Decision::Approve));
+        assert!(verify(&public_key_b64(&k1), &c.signed_message(Decision::Approve), &sig).is_err());
+    }
+
+    #[test]
+    fn codigo_estable_y_de_seis_cifras() {
+        let c = challenge();
+        assert_eq!(c.display_code(), c.display_code());
+        assert_eq!(c.display_code().len(), 6);
+    }
+
+    #[test]
+    fn campos_con_prefijo_de_longitud_no_se_confunden() {
+        let a = conn_message("ab", "c");
+        let b = conn_message("a", "bc");
+        assert_ne!(a, b);
+    }
+}

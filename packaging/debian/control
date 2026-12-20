@@ -1,0 +1,16 @@
+Package: mobilelogin
+Version: @VERSION@
+Architecture: @ARCH@
+Section: admin
+Priority: optional
+Installed-Size: @SIZE@
+Maintainer: MobileLogin contributors <noreply@github.com>
+Homepage: https://github.com/@REPO@
+Depends: libc6, libgcc-s1, libpam0g, libsqlite3-0, libpam-runtime, dbus, python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, avahi-daemon, pkexec | policykit-1
+Recommends: gdm3
+Description: Inicia sesión en Linux aprobando con la huella en tu móvil Android
+ MobileLogin convierte tu móvil Android en la llave de tu ordenador: al iniciar
+ sesión o desbloquear GNOME, el móvil te pide la huella y firma la aprobación con
+ una clave guardada en su chip seguro. Tu contraseña no se guarda en ningún sitio y
+ sigue funcionando siempre. Sin cuentas ni servicios en la nube: el móvil habla
+ directamente con tu PC por la red local, cifrado con TLS 1.3.

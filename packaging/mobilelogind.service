@@ -1,0 +1,28 @@
+[Unit]
+Description=MobileLogin: aprobación de inicio de sesión desde el móvil
+After=network.target
+
+[Service]
+ExecStart=/usr/sbin/mobilelogind --db /var/lib/mobilelogin/db.sqlite --listen 0.0.0.0:47200
+KillSignal=SIGINT
+Restart=on-failure
+StateDirectory=mobilelogin
+StateDirectoryMode=0700
+RuntimeDirectory=mobilelogin
+RuntimeDirectoryMode=0755
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

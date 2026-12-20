@@ -1,0 +1,78 @@
+name: Publicar versión
+
+# Se ejecuta al subir una etiqueta vX.Y.Z: construye el .deb y la APK firmada y crea la
+# versión en «Releases» con nombres fijos, para que siempre funcionen los enlaces
+# .../releases/latest/download/mobilelogin_amd64.deb y .../MobileLogin.apk
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libpam0g-dev libsqlite3-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Paquete .deb
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}" REPO="$GITHUB_REPOSITORY" packaging/build-deb.sh
+          cp target/mobilelogin_*_amd64.deb target/mobilelogin_amd64.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: target/mobilelogin_*amd64.deb
+
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: SDK de Android
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" >/dev/null
+      - name: APK firmada
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.MOBILELOGIN_KEYSTORE_BASE64 }}
+          MOBILELOGIN_KEYSTORE_PASSWORD: ${{ secrets.MOBILELOGIN_KEYSTORE_PASSWORD }}
+          MOBILELOGIN_KEY_ALIAS: ${{ secrets.MOBILELOGIN_KEY_ALIAS }}
+          MOBILELOGIN_KEY_PASSWORD: ${{ secrets.MOBILELOGIN_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "Falta el secreto MOBILELOGIN_KEYSTORE_BASE64"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export MOBILELOGIN_KEYSTORE="$RUNNER_TEMP/release.jks"
+          export VERSION_NAME="${GITHUB_REF_NAME#v}" VERSION_CODE="$GITHUB_RUN_NUMBER"
+          ./gradlew --no-daemon assembleRelease
+          mkdir -p ../out
+          cp app/build/outputs/apk/release/app-release.apk ../out/MobileLogin.apk
+          cp app/build/outputs/apk/release/app-release.apk "../out/MobileLogin-${GITHUB_REF_NAME}.apk"
+          rm -f "$RUNNER_TEMP/release.jks"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: out/*.apk
+
+  release:
+    needs: [deb, apk]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Sumas SHA-256
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: Crear la versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "MobileLogin $GITHUB_REF_NAME" \
+            --notes "Instalación en el PC: \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | bash\`. App de Android: MobileLogin.apk (o escanea el QR que muestra la app del PC)."
