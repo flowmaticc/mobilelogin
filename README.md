@@ -38,9 +38,15 @@ La app de escritorio también muestra este QR en «App para Android → Mostrar 
 
 1. En el PC, abre **«Inicio de sesión con el móvil»** desde el menú de aplicaciones.
 2. Pulsa **Añadir móvil**. En la app del móvil, sigue el asistente y escanea el QR.
-3. Activa **«Iniciar sesión con el móvil»**.
+3. En **«Dónde usar el móvil»**, activa los sitios que quieras.
 
-Desde ese momento, al entrar o desbloquear te llegará un aviso al móvil. Si el móvil no está, escribe tu contraseña como siempre.
+| Sitio | Cómo funciona |
+| --- | --- |
+| **Pantalla de inicio y de bloqueo** | Te llega un aviso al móvil. Puedes escribir la contraseña o aprobar en el móvil, lo que llegue antes. |
+| **Comandos de administrador (sudo)** | Si el móvil está conectado, `sudo` espera tu aprobación hasta 20 s. Si la rechazas, no respondes o el móvil no está, pide la contraseña como siempre. |
+| **Ventanas de administrador** | Instalar programas, cambiar ajustes del sistema…: igual que `sudo`. |
+
+La contraseña sigue funcionando siempre. Aprobar `sudo` o una ventana de administrador da permisos de administrador; el móvil lo indica en la solicitud. Al desactivar un sitio o desinstalar MobileLogin, su configuración vuelve a ser exactamente la de antes.
 
 ### Actualizar
 
@@ -49,13 +55,14 @@ Desde ese momento, al entrar o desbloquear te llegará un aviso al móvil. Si el
 - **PC:** un temporizador de systemd busca versiones nuevas al arrancar y cada 6 horas. Las descarga de las publicaciones de GitHub, comprueba su SHA-256 y las instala. Es lo único que usa Internet. Se desactiva con `AUTO_UPDATE=no` en `/etc/mobilelogin/update.conf`; también hay un botón «Buscar ahora» en la app de escritorio.
 - **Móvil:** el paquete del PC trae la app de su misma versión. Cuando el móvil se conecta con una versión anterior, la descarga **desde tu PC**, por la red local y sin Internet. Android solo la instala si está firmada con la misma clave que la app actual.
   - La primera actualización desde el PC pide tu confirmación: Android tiene que permitir que MobileLogin instale su propia actualización.
-  - Desde entonces, en Android 12 o posterior, se instalan solas en segundo plano.
+  - Desde entonces, en Android 12 o posterior, se descargan e instalan en segundo plano.
+  - Google Play Protect puede pedir que confirmes cada versión nueva, porque la app no viene de Play Store.
 - Desde la v0.1.0 hay que actualizar la app una vez a mano (QR de la app de escritorio).
 
 ### Desinstalar
 
 ```bash
-sudo apt remove mobilelogin    # deja GDM exactamente como estaba
+sudo apt remove mobilelogin    # deja GDM, sudo y polkit exactamente como estaban
 sudo apt purge mobilelogin     # además borra los móviles vinculados y el certificado del equipo
 ```
 

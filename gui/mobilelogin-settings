@@ -80,6 +80,17 @@ def run(argv, done):
     proc.communicate_utf8_async(None, None, finished)
 
 
+# Sitios donde el móvil puede sustituir a la contraseña (ver mobilelogin-gdm).
+SITES = [
+    ("gdm", "Pantalla de inicio y de bloqueo",
+     "Al entrar en Ubuntu o desbloquearlo: escribe la contraseña o aprueba en el móvil"),
+    ("sudo", "Comandos de administrador (sudo)",
+     "En la terminal, sudo espera unos segundos a tu móvil antes de pedir la contraseña"),
+    ("polkit", "Ventanas de administrador",
+     "Instalar programas, cambiar ajustes del sistema…: igual que sudo"),
+]
+
+
 def friendly_error(err: str) -> str:
     err = (err or "").strip()
     if "no se pudo conectar con el servicio" in err:
@@ -214,12 +225,20 @@ class Window(Adw.ApplicationWindow):
         self.service_btn.connect("clicked", self.on_restart)
         self.service_row.add_suffix(self.service_btn)
         status.add(self.service_row)
-        self.switch = Adw.SwitchRow(
-            title="Iniciar sesión con el móvil",
-            subtitle="Al entrar en Ubuntu o desbloquearlo, el móvil te pedirá la huella")
-        self.switch.connect("notify::active", self.on_switch)
-        status.add(self.switch)
         page.add(status)
+
+        # --- Dónde usar el móvil
+        sites = Adw.PreferencesGroup(
+            title="Dónde usar el móvil",
+            description="Elige en qué momentos puede aprobar el móvil en lugar de escribir la contraseña.")
+        self.switch_busy = False
+        self.site_switches = {}
+        for site, title, subtitle in SITES:
+            row = Adw.SwitchRow(title=title, subtitle=subtitle)
+            row.connect("notify::active", self.on_switch, site)
+            sites.add(row)
+            self.site_switches[site] = row
+        page.add(sites)
 
         # --- Versión y actualizaciones
         upd = Adw.PreferencesGroup(title="Actualizaciones")
@@ -273,7 +292,7 @@ class Window(Adw.ApplicationWindow):
 
     def reload(self):
         run(["systemctl", "is-active", "mobilelogind"], self.got_service)
-        run([GDM, "status"], self.got_gdm)
+        run([GDM, "status-all"], self.got_gdm)
         run([CTL, "devices", "--json"], self.got_devices)
         run([CTL, "audit", "--json", "--limit", "60"], self.got_audit)
 
@@ -299,27 +318,29 @@ class Window(Adw.ApplicationWindow):
         run(["pkexec", GDM, "restart"], done)
 
     def got_gdm(self, ok, out, _err):
+        state = dict(line.split(None, 1) for line in out.splitlines() if " " in line) if ok else {}
         self.switch_busy = True
-        self.switch.set_active(ok and out.strip() == "on")
+        for site, row in self.site_switches.items():
+            row.set_active(state.get(site, "").strip() == "on")
         self.switch_busy = False
 
-    def on_switch(self, row, _pspec):
+    def on_switch(self, row, _pspec, site):
         if self.switch_busy:
             return
         want = row.get_active()
         row.set_sensitive(False)
+        title = row.get_title()
 
         def done(ok, out, err):
             row.set_sensitive(True)
             if ok:
-                self.toast("Inicio de sesión con el móvil activado" if want
-                           else "Inicio de sesión con el móvil desactivado")
+                self.toast(f"{title}: {'activado' if want else 'desactivado'}")
             else:
                 if "126" not in err:  # 126 = autenticación cancelada
                     self.toast(friendly_error(err))
-            run([GDM, "status"], self.got_gdm)
+            run([GDM, "status-all"], self.got_gdm)
 
-        run(["pkexec", GDM, "on" if want else "off"], done)
+        run(["pkexec", GDM, "on" if want else "off", site], done)
 
     # ------------------------------------------------------------ móviles
 

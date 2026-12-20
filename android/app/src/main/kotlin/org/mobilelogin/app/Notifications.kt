@@ -112,7 +112,7 @@ object Notifications {
         val n = Notification.Builder(ctx, CH_REQ)
             .setSmallIcon(R.drawable.ic_stat_mobilelogin)
             .setContentTitle("Solicitud de acceso · código ${p.code}")
-            .setContentText("${p.challenge.user} en ${p.hostName}. Toca para aprobar con tu huella.")
+            .setContentText("${Proto.serviceLabel(p.challenge.service)}: ${p.challenge.user} en ${p.hostName}. Toca para aprobar con tu huella.")
             .setCategory(Notification.CATEGORY_CALL)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(

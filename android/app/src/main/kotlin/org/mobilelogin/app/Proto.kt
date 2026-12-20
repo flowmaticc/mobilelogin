@@ -16,6 +16,17 @@ object Proto {
     const val VERSION = 1
     const val ALPN = "mobilelogin/1"
 
+    /** Qué está pidiendo la contraseña en el PC, en palabras del usuario. */
+    fun serviceLabel(service: String): String = when {
+        service.startsWith("gdm") -> "Iniciar sesión"
+        service == "sudo" || service == "sudo-i" -> "Comando de administrador (sudo)"
+        service == "polkit-1" -> "Ventana de administrador"
+        else -> service
+    }
+
+    /** Aprobar sudo o polkit da permisos de administrador: se avisa en la solicitud. */
+    fun isAdmin(service: String) = service == "sudo" || service == "sudo-i" || service == "polkit-1"
+
     private val TAG_AUTH = "MOBILELOGIN-AUTH-V1\u0000".toByteArray(Charsets.US_ASCII)
     private val TAG_CONN = "MOBILELOGIN-CONN-V1\u0000".toByteArray(Charsets.US_ASCII)
     private val TAG_PAIR = "MOBILELOGIN-PAIR-V1\u0000".toByteArray(Charsets.US_ASCII)

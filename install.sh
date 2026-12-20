@@ -39,7 +39,7 @@ echo "   ($BASE/MobileLogin.apk)"
 echo
 echo "2. En el PC abre «Inicio de sesión con el móvil» (en el menú de aplicaciones),"
 echo "   pulsa «Añadir móvil» y escanea el QR desde la app."
-echo "3. Activa «Iniciar sesión con el móvil». Tu contraseña seguirá funcionando siempre."
+echo "3. En «Dónde usar el móvil», activa los sitios que quieras. Tu contraseña seguirá funcionando siempre."
 
 if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v gtk-launch >/dev/null; then
   (gtk-launch org.mobilelogin.Settings >/dev/null 2>&1 &) || true

@@ -283,7 +283,7 @@ static int do_wait(pam_handle_t *pamh, const struct opts *o, int quiet) {
             char code[7];
             read_code(line, code);
             if (!quiet)
-                pam_info(pamh, "Aprueba el acceso en tu móvil · código %s (o espera %d s para usar la contraseña)",
+                pam_info(pamh, "Aprueba en tu móvil · código %s (o recházalo, o espera %d s, para usar la contraseña)",
                          code, timeout);
             continue;
         }

@@ -59,7 +59,8 @@ class ApprovalActivity : Activity() {
             setTypeface(typeface, Typeface.BOLD)
         })
         col.addView(TextView(this).apply {
-            text = "\nUsuario: ${p.challenge.user}\nEquipo: ${p.hostName}\nServicio: ${p.challenge.service}\n"
+            text = "\nUsuario: ${p.challenge.user}\nEquipo: ${p.hostName}\nPara: ${Proto.serviceLabel(p.challenge.service)}\n" +
+                if (Proto.isAdmin(p.challenge.service)) "Aprobarlo da permisos de administrador en el PC.\n" else ""
             textSize = 18f
         })
         col.addView(TextView(this).apply {
@@ -105,7 +106,7 @@ class ApprovalActivity : Activity() {
         biometricSign(
             "Aprobar acceso · ${p.code}",
             "${p.challenge.user} en ${p.hostName}",
-            "Código ${p.code} · ${p.challenge.service}",
+            "Código ${p.code} · ${Proto.serviceLabel(p.challenge.service)}",
             "Rechazar",
             sig,
             onSigned = { s ->
