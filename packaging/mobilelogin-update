@@ -6,7 +6,22 @@
 # El paquete del PC lleva dentro la app de Android: tras actualizar, el PC se la ofrece al móvil.
 #   Desactivar: AUTO_UPDATE=no en /etc/mobilelogin/update.conf
 #   Forzar una comprobación ahora: mobilelogin-update --now
+#   Comprobar un paquete (lo usa el CI): mobilelogin-update --verify FICHERO.deb VERSIÓN
 set -euo pipefail
+
+# El paquete tiene que ser exactamente mobilelogin en la versión anunciada.
+verify_deb() {
+  [[ "$(dpkg-deb --show --showformat='${Package} ${Version}' "$1")" == "mobilelogin $2" ]]
+}
+if [[ "${1:-}" == --verify ]]; then
+  verify_deb "$2" "$3" && echo "Paquete correcto: mobilelogin $3" && exit 0
+  echo "El paquete no es mobilelogin $3" >&2; exit 1
+fi
+
+# Último resultado, para la app de escritorio («Buscar ahora»).
+STATUS=/run/mobilelogin-update.status
+say() { echo "$*"; printf '%s\n' "$*" > "$STATUS" 2>/dev/null || true; }
+fail() { say "$*" >&2; exit 1; }
 
 CONF=/etc/mobilelogin/update.conf
 AUTO_UPDATE=yes
@@ -16,6 +31,8 @@ if [[ "${1:-}" != --now && "$AUTO_UPDATE" != yes ]]; then
   exit 0
 fi
 [[ "$(id -u)" == 0 ]] || { echo "Hace falta root" >&2; exit 1; }
+# Si algo falla sin mensaje propio (sin Internet, GitHub caído…), queda este.
+say "No se pudo comprobar si hay versiones nuevas (¿sin conexión a Internet?)" >/dev/null
 
 REPO="$(python3 -c 'import json; print(json.load(open("/usr/share/mobilelogin/project.json"))["repo"])')"
 ARCH="$(dpkg --print-architecture)"
@@ -25,22 +42,22 @@ LATEST="$(curl -fsSL --max-time 30 -H 'Accept: application/vnd.github+json' \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')"
 
 if ! dpkg --compare-versions "$LATEST" gt "$INSTALLED"; then
-  echo "MobileLogin está al día ($INSTALLED)"
+  say "MobileLogin está al día ($INSTALLED)"
   exit 0
 fi
 
-echo "Actualizando MobileLogin $INSTALLED → $LATEST"
+say "Actualizando MobileLogin $INSTALLED → $LATEST"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 BASE="https://github.com/$REPO/releases/download/v$LATEST"
 curl -fsSL --max-time 300 -o "$TMP/mobilelogin_${ARCH}.deb" "$BASE/mobilelogin_${ARCH}.deb"
 curl -fsSL --max-time 30 -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS"
 (cd "$TMP" && grep " mobilelogin_${ARCH}.deb\$" SHA256SUMS | sha256sum -c --quiet -) \
-  || { echo "La suma SHA-256 no coincide; no se instala" >&2; exit 1; }
-# El paquete descargado tiene que ser exactamente la versión anunciada.
-[[ "$(dpkg-deb -f "$TMP/mobilelogin_${ARCH}.deb" Package Version | tr '\n' ' ')" == "mobilelogin $LATEST " ]] \
-  || { echo "El paquete descargado no es mobilelogin $LATEST; no se instala" >&2; exit 1; }
+  || fail "La suma SHA-256 de la versión $LATEST no coincide; no se instala"
+verify_deb "$TMP/mobilelogin_${ARCH}.deb" "$LATEST" \
+  || fail "El paquete descargado no es mobilelogin $LATEST; no se instala"
+say "Instalando MobileLogin $LATEST…" >/dev/null
 
 DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o DPkg::Lock::Timeout=600 \
   -o Dpkg::Options::=--force-confold "$TMP/mobilelogin_${ARCH}.deb"
-echo "MobileLogin actualizado a $LATEST"
+say "MobileLogin actualizado a $LATEST"

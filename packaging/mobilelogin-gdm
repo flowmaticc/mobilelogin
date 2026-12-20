@@ -58,8 +58,14 @@ case "${1:-}" in
   update)
     [ "$(id -u)" = 0 ] || { echo "Hace falta root" >&2; exit 1; }
     # Se ejecuta como servicio para que la actualización no muera con esta ventana.
-    systemctl start mobilelogin-update.service
-    journalctl -u mobilelogin-update.service -n 1 -o cat --no-pager
+    ST=/run/mobilelogin-update.status
+    rm -f "$ST"
+    if systemctl start mobilelogin-update.service 2>/dev/null; then
+      cat "$ST" 2>/dev/null || echo "Búsqueda terminada"
+    else
+      cat "$ST" >&2 2>/dev/null || echo "No se pudo buscar la actualización" >&2
+      exit 1
+    fi
     ;;
   restart)
     [ "$(id -u)" = 0 ] || { echo "Hace falta root" >&2; exit 1; }

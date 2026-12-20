@@ -28,6 +28,8 @@ jobs:
           set -a; . apk/apk-meta.env; set +a
           VERSION="${GITHUB_REF_NAME#v}" REPO="$GITHUB_REPOSITORY" APK=apk/MobileLogin.apk packaging/build-deb.sh
           cp target/mobilelogin_*_amd64.deb target/mobilelogin_amd64.deb
+          # Lo mismo que comprobará el actualizador automático de los PC instalados.
+          packaging/mobilelogin-update --verify target/mobilelogin_amd64.deb "${GITHUB_REF_NAME#v}"
       - uses: actions/upload-artifact@v4
         with:
           name: deb

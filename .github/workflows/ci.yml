@@ -27,6 +27,11 @@ jobs:
         run: cargo build --locked && B=target/debug scripts/prueba-fase1.sh
       - name: Paquete .deb
         run: packaging/build-deb.sh
+      - name: El actualizador acepta el paquete construido
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          packaging/mobilelogin-update --verify "target/mobilelogin_${V}_amd64.deb" "$V"
+          ! packaging/mobilelogin-update --verify "target/mobilelogin_${V}_amd64.deb" "0.0.1"
 
   android:
     name: App Android
