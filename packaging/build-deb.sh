@@ -26,6 +26,7 @@ install -D -m 0755 packaging/mobilelogin-credentials      "$R/usr/sbin/mobilelog
 install -D -m 0644 target/pam_mobilelogin.so              "$R/usr/lib/$MULTIARCH/security/pam_mobilelogin.so"
 install -D -m 0755 gui/mobilelogin-settings               "$R/usr/bin/mobilelogin-settings"
 install -D -m 0644 gui/org.mobilelogin.Settings.desktop   "$R/usr/share/applications/org.mobilelogin.Settings.desktop"
+install -D -m 0644 gui/org.mobilelogin.Settings.svg       "$R/usr/share/icons/hicolor/scalable/apps/org.mobilelogin.Settings.svg"
 install -D -m 0644 packaging/pam.d/gdm-ovirtcred          "$R/usr/share/mobilelogin/gdm-ovirtcred"
 install -D -m 0644 packaging/org.mobilelogin.policy       "$R/usr/share/polkit-1/actions/org.mobilelogin.policy"
 install -D -m 0644 packaging/org.mobilelogin.credentials.conf "$R/usr/share/dbus-1/system.d/org.mobilelogin.credentials.conf"
@@ -33,7 +34,17 @@ for u in mobilelogind mobilelogin-mdns mobilelogin-credentials; do
   install -D -m 0644 "packaging/$u.service" "$R/usr/lib/systemd/system/$u.service"
 done
 install -D -m 0644 LICENSE "$R/usr/share/doc/mobilelogin/copyright"
-printf '{"repo": "%s", "version": "%s"}\n' "$REPO" "$VERSION" > "$R/usr/share/mobilelogin/project.json"
+# APK de esta misma versión (la publicación la compila antes): el PC se la ofrece al móvil.
+#   APK=ruta/MobileLogin.apk APK_VERSION_CODE=N packaging/build-deb.sh
+APK_VERSION=""
+if [[ -n "${APK:-}" ]]; then
+  install -D -m 0644 "$APK" "$R/usr/share/mobilelogin/MobileLogin.apk"
+  printf '{"version_name": "%s", "version_code": %s, "sha256": "%s"}\n' \
+    "$VERSION" "${APK_VERSION_CODE:?falta APK_VERSION_CODE}" "$(sha256sum "$APK" | cut -d' ' -f1)" \
+    > "$R/usr/share/mobilelogin/apk.json"
+  APK_VERSION="$VERSION"
+fi
+printf '{"repo": "%s", "version": "%s", "apk_version": "%s"}\n' "$REPO" "$VERSION" "$APK_VERSION" > "$R/usr/share/mobilelogin/project.json"
 
 install -d "$R/DEBIAN"
 sed -e "s/@VERSION@/$VERSION/" -e "s/@ARCH@/$ARCH/" -e "s#@REPO@#$REPO#" \

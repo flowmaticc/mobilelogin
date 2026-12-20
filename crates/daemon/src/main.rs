@@ -51,6 +51,9 @@ struct Args {
     /// SOLO PRUEBAS: acepta móviles sin atestación de hardware (el simulador).
     #[arg(long)]
     allow_unattested: bool,
+    /// Carpeta con la APK que acompaña al paquete (MobileLogin.apk y apk.json).
+    #[arg(long, default_value = "/usr/share/mobilelogin")]
+    apk_dir: PathBuf,
 }
 
 struct Phone {
@@ -66,6 +69,8 @@ struct State {
     listen: SocketAddr,
     advertise: Option<String>,
     allow_unattested: bool,
+    /// APK incluida en el paquete del PC, si la hay.
+    apk: Option<(ApkInfo, PathBuf)>,
     tls_pin: String,
     /// Móviles conectados ahora mismo, por id de dispositivo.
     phones: Mutex<HashMap<String, Phone>>,
@@ -149,6 +154,36 @@ fn pair_device(
     db::insert_device(&db, &id, name, &user, auth_pub, conn_pub, &att)?;
     db::audit(&db, "device_paired", Some(&user), Some(&id), None, &format!("{name}; atestación: {att}"))?;
     Ok((id, user))
+}
+
+/// Lee la APK que trae el paquete y comprueba que su SHA-256 coincide con apk.json.
+fn load_apk(dir: &std::path::Path) -> Option<(ApkInfo, PathBuf)> {
+    let info: ApkInfo = serde_json::from_str(&std::fs::read_to_string(dir.join("apk.json")).ok()?).ok()?;
+    let path = dir.join("MobileLogin.apk");
+    let bytes = std::fs::read(&path).ok()?;
+    if sha256_bytes_hex(&bytes) != info.sha256 {
+        eprintln!("aviso: la APK incluida no coincide con apk.json; no se ofrecerá");
+        return None;
+    }
+    Some((info, path))
+}
+
+/// Envía la APK al móvil por la conexión ya autenticada, en trozos de 32 KiB.
+async fn send_update<S>(st: &State, fr: &mut S) -> Result<()>
+where
+    S: Sink<String, Error = LinesCodecError> + Unpin,
+{
+    let Some((_, path)) = &st.apk else {
+        return send_json(fr, &ToPhone::Error { message: "este PC no trae ninguna actualización".into() }).await;
+    };
+    let bytes = std::fs::read(path)?;
+    let mut offset = 0usize;
+    for chunk in bytes.chunks(32 * 1024) {
+        let last = offset + chunk.len() == bytes.len();
+        send_json(fr, &ToPhone::UpdateChunk { offset: offset as u64, data: b64(chunk), last }).await?;
+        offset += chunk.len();
+    }
+    Ok(())
 }
 
 fn login(st: &State, nonce: &str, device_id: &str, proof: &str) -> Result<String> {
@@ -376,6 +411,7 @@ where
         Err(_) => return Ok(()),
     };
 
+    let mut pending_update: Option<ToPhone> = None;
     let (device_id, user) = match first {
         FromPhone::Pair {
             v,
@@ -404,8 +440,25 @@ where
             send_json(&mut fr, &reply).await?;
             return Ok(());
         }
-        FromPhone::Login { device_id, proof } => match login(&st, &nonce, &device_id, &proof) {
-            Ok(user) => (device_id, user),
+        FromPhone::Login { device_id, proof, app_version_code, app_version_name } => match login(&st, &nonce, &device_id, &proof) {
+            Ok(user) => {
+                if let Some(v) = &app_version_name {
+                    let db = st.db.lock().unwrap();
+                    db::set_app_version(&db, &device_id, v)?;
+                }
+                // Si el PC trae una app más nueva, se le ofrece al móvil.
+                if let (Some((info, path)), Some(code)) = (&st.apk, app_version_code) {
+                    if code < info.version_code {
+                        pending_update = Some(ToPhone::UpdateAvailable {
+                            version_name: info.version_name.clone(),
+                            version_code: info.version_code,
+                            size: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+                            sha256: info.sha256.clone(),
+                        });
+                    }
+                }
+                (device_id, user)
+            }
             Err(e) => {
                 {
                     let db = st.db.lock().unwrap();
@@ -415,13 +468,16 @@ where
                 return Ok(());
             }
         },
-        FromPhone::Decision { .. } | FromPhone::Ping => {
+        FromPhone::Decision { .. } | FromPhone::Ping | FromPhone::GetUpdate => {
             send_json(&mut fr, &ToPhone::Error { message: "primero hay que iniciar sesión".into() }).await?;
             return Ok(());
         }
     };
 
     send_json(&mut fr, &ToPhone::LoggedIn { device_id: device_id.clone(), user: user.clone() }).await?;
+    if let Some(u) = pending_update.take() {
+        send_json(&mut fr, &u).await?;
+    }
     let (tx, mut rx) = mpsc::unbounded_channel();
     let conn = st.next_conn.fetch_add(1, Ordering::Relaxed);
     // Solicitudes que llegaron mientras el móvil no estaba conectado (p. ej., al arrancar el PC).
@@ -453,6 +509,13 @@ where
                         send_json(&mut fr, &reply).await?;
                     }
                     Some(FromPhone::Ping) => send_json(&mut fr, &ToPhone::Pong).await?,
+                    Some(FromPhone::GetUpdate) => {
+                        {
+                            let db = st.db.lock().unwrap();
+                            db::audit(&db, "update_sent", None, Some(&device_id), None, "")?;
+                        }
+                        send_update(&st, &mut fr).await?
+                    }
                     Some(_) => send_json(&mut fr, &ToPhone::Error { message: "mensaje inesperado".into() }).await?,
                 },
             }
@@ -729,6 +792,7 @@ async fn main() -> Result<()> {
         listen: args.listen,
         advertise: args.advertise.clone(),
         allow_unattested: args.allow_unattested,
+        apk: load_apk(&args.apk_dir),
         tls_pin,
         phones: Mutex::new(HashMap::new()),
         waiters: Mutex::new(HashMap::new()),

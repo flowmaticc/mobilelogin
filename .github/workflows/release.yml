@@ -12,14 +12,21 @@ permissions:
 
 jobs:
   deb:
+    # Necesita la APK: el .deb la lleva dentro para ofrecérsela al móvil como actualización.
+    needs: apk
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: apk
       - run: sudo apt-get update -q && sudo apt-get install -y -q libpam0g-dev libsqlite3-dev
       - uses: dtolnay/rust-toolchain@stable
       - name: Paquete .deb
         run: |
-          VERSION="${GITHUB_REF_NAME#v}" REPO="$GITHUB_REPOSITORY" packaging/build-deb.sh
+          VERSION="${GITHUB_REF_NAME#v}" REPO="$GITHUB_REPOSITORY" \
+            APK=apk/MobileLogin.apk APK_VERSION_CODE="$GITHUB_RUN_NUMBER" packaging/build-deb.sh
           cp target/mobilelogin_*_amd64.deb target/mobilelogin_amd64.deb
       - uses: actions/upload-artifact@v4
         with:

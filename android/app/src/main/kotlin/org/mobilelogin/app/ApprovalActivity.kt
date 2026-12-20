@@ -138,7 +138,8 @@ class DenyReceiver : BroadcastReceiver() {
 /** Vuelve a conectar tras reiniciar el móvil, si hay un emparejamiento. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        // Al arrancar el móvil o tras actualizar la app, se vuelve a conectar.
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         runCatching { LinkService.sync(context) }
     }
 }

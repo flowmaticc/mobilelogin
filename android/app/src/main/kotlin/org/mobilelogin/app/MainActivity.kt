@@ -137,6 +137,19 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad })
         }
 
+        Updater.offer?.let { o ->
+            warning.addView(card().apply {
+                addView(TextView(this@MainActivity).apply {
+                    text = "Hay una versión nueva (${o.versionName}). Tu PC «${o.hostName}» la trae."
+                    textSize = 15f
+                })
+                addView(Button(this@MainActivity).apply {
+                    text = "Actualizar"
+                    setOnClickListener { startActivity(Intent(this@MainActivity, UpdateActivity::class.java)) }
+                })
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad })
+        }
+
         list.removeAllViews()
         val pcs = Store.all(this)
         if (pcs.isEmpty()) {

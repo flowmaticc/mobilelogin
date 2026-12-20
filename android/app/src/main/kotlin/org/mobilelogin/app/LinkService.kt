@@ -175,7 +175,11 @@ class LinkService : Service() {
                     val hello = l.read() ?: error("el PC cerró la conexión")
                     check(hello.getString("host_id") == p.hostId) { "el equipo no es el vinculado" }
                     val proof = Keys.signWithConn(p.slot, Proto.connMessage(p.hostId, hello.getString("nonce")))
-                    l.sendNow(JSONObject().put("type", "login").put("device_id", p.deviceId).put("proof", proof))
+                    l.sendNow(
+                        JSONObject().put("type", "login").put("device_id", p.deviceId).put("proof", proof)
+                            .put("app_version_code", Updater.versionCode(this@LinkService))
+                            .put("app_version_name", Updater.versionName(this@LinkService)),
+                    )
                     val r = l.read() ?: error("el PC cerró la conexión")
                     if (r.getString("type") != "logged_in") {
                         Hub.note("${p.hostName} rechazó este móvil: ${r.optString("message")}")
@@ -199,6 +203,14 @@ class LinkService : Service() {
                                 if (m.getBoolean("accepted")) "${p.hostName} aceptó la respuesta"
                                 else "${p.hostName} rechazó la respuesta: ${m.optString("reason")}",
                             )
+                            "update_available" -> {
+                                val o = Updater.Offer(
+                                    p.hostId, p.hostName, m.getString("version_name"),
+                                    m.getLong("size"), m.getString("sha256"),
+                                )
+                                main.post { Updater.offered(this@LinkService, o) }
+                            }
+                            "update_chunk" -> Updater.chunk(this@LinkService, m)
                             "cancel" -> {
                                 val id = m.getString("request_id")
                                 main.post { Hub.cancel(this@LinkService, id) }

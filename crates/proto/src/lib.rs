@@ -58,6 +58,10 @@ pub fn random_b64(n: usize) -> String {
     B64.encode(random_bytes(n))
 }
 
+pub fn sha256_bytes_hex(b: &[u8]) -> String {
+    hex::encode(Sha256::digest(b))
+}
+
 pub fn sha256_hex(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
 }
@@ -271,6 +275,10 @@ pub enum ToPhone {
     Pong,
     /// La solicitud ya no hace falta (por ejemplo, se entró con la contraseña).
     Cancel { request_id: String },
+    /// El PC trae una versión de la app más nueva que la del móvil.
+    UpdateAvailable { version_name: String, version_code: i64, size: u64, sha256: String },
+    /// Trozo de la APK (base64url). `last` marca el final.
+    UpdateChunk { offset: u64, data: String, last: bool },
     Error { message: String },
 }
 
@@ -295,7 +303,17 @@ pub enum FromPhone {
         #[serde(default)]
         conn_attestation: Option<Vec<String>>,
     },
-    Login { device_id: String, proof: String },
+    Login {
+        device_id: String,
+        proof: String,
+        /// Versión de la app del móvil (para ofrecerle la actualización que trae el PC).
+        #[serde(default)]
+        app_version_code: Option<i64>,
+        #[serde(default)]
+        app_version_name: Option<String>,
+    },
+    /// El móvil pide la APK nueva que trae el PC.
+    GetUpdate,
     Decision { request_id: String, decision: Decision, signature: String },
     /// Latido: el móvil comprueba que la conexión sigue viva.
     Ping,
@@ -319,6 +337,22 @@ pub struct DeviceInfo {
     pub attestation: String,
     pub created_at: i64,
     pub revoked_at: Option<i64>,
+    /// Versión de la app del móvil la última vez que se conectó.
+    #[serde(default)]
+    pub app_version: Option<String>,
+}
+
+/// Datos de la APK que acompaña al paquete del PC (`apk.json`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ApkInfo {
+    pub version_name: String,
+    pub version_code: i64,
+    pub sha256: String,
+}
+
+/// Codifica en base64url (trozos de la APK).
+pub fn b64(data: &[u8]) -> String {
+    B64.encode(data)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

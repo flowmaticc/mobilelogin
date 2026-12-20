@@ -206,7 +206,7 @@ async fn login(st: &SimState) -> Result<Conn> {
         bail!("el equipo no es el emparejado (host_id distinto)");
     }
     let proof = sign(&key_from_hex(&st.conn_sk)?, &conn_message(&host_id, &nonce));
-    send(&mut conn, &FromPhone::Login { device_id: st.device_id.clone(), proof }).await?;
+    send(&mut conn, &FromPhone::Login { device_id: st.device_id.clone(), proof, app_version_code: None, app_version_name: None }).await?;
     match recv(&mut conn).await? {
         ToPhone::LoggedIn { .. } => Ok(conn),
         ToPhone::Error { message } => bail!("el PC rechazó la conexión: {message}"),

@@ -311,7 +311,15 @@ class Window(Adw.ApplicationWindow):
             where = "chip de seguridad StrongBox" if "StrongBox" in d["attestation"] else \
                 "simulador de pruebas" if "simulador" in d["attestation"] else "almacén seguro del móvil"
             verified = " · verificado por Google" if "verificada por Google" in d["attestation"] else ""
-            row = Adw.ActionRow(title=d["name"], subtitle=f"Añadido {ago(d['created_at'])} · clave en {where}{verified}")
+            app = d.get("app_version")
+            latest = PROJECT.get("apk_version")
+            app_text = ""
+            if app:
+                app_text = f"\nApp {app}"
+                if latest and app != latest:
+                    app_text += f" · se le ofrecerá la {latest} al conectarse"
+            row = Adw.ActionRow(title=d["name"],
+                                subtitle=f"Añadido {ago(d['created_at'])} · clave en {where}{verified}{app_text}")
             row.add_prefix(Gtk.Image(icon_name="phone-symbolic"))
             btn = Gtk.Button(label="Quitar", valign=Gtk.Align.CENTER, css_classes=["destructive-action", "flat"])
             btn.connect("clicked", self.on_revoke, d)

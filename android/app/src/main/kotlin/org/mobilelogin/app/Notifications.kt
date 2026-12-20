@@ -13,6 +13,8 @@ object Notifications {
     const val ONGOING_ID = 1
     private const val CH_CONN = "conexion"
     private const val CH_REQ = "solicitudes"
+    private const val CH_UPD = "actualizaciones"
+    private const val UPDATE_ID = 2
 
     private fun nm(ctx: Context) = ctx.getSystemService(NotificationManager::class.java)
 
@@ -31,13 +33,34 @@ object Notifications {
         )
     }
 
+    fun showUpdate(ctx: Context, o: Updater.Offer) {
+        nm(ctx).createNotificationChannel(
+            NotificationChannel(CH_UPD, "Actualizaciones", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Cuando tu PC trae una versión nueva de la app"
+            },
+        )
+        val open = PendingIntent.getActivity(
+            ctx, UPDATE_ID, Intent(ctx, UpdateActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        nm(ctx).notify(
+            UPDATE_ID,
+            Notification.Builder(ctx, CH_UPD)
+                .setSmallIcon(R.drawable.ic_stat_mobilelogin)
+                .setContentTitle("Nueva versión de MobileLogin (${o.versionName})")
+                .setContentText("Tu PC «${o.hostName}» la trae. Toca para actualizar.")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
     private fun openApp(ctx: Context) = PendingIntent.getActivity(
         ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
     )
 
     fun ongoing(ctx: Context, text: String): Notification =
         Notification.Builder(ctx, CH_CONN)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setSmallIcon(R.drawable.ic_stat_mobilelogin)
             .setContentTitle("MobileLogin")
             .setContentText(text)
             .setOngoing(true)
@@ -67,14 +90,14 @@ object Notifications {
         )
         val left = (p.challenge.expiresAt - System.currentTimeMillis() / 1000).coerceAtLeast(1)
         val n = Notification.Builder(ctx, CH_REQ)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setSmallIcon(R.drawable.ic_stat_mobilelogin)
             .setContentTitle("Solicitud de acceso · código ${p.code}")
             .setContentText("${p.challenge.user} en ${p.hostName}. Toca para aprobar con tu huella.")
             .setCategory(Notification.CATEGORY_CALL)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(
                 Notification.Builder(ctx, CH_REQ)
-                    .setSmallIcon(android.R.drawable.ic_lock_lock)
+                    .setSmallIcon(R.drawable.ic_stat_mobilelogin)
                     .setContentTitle("Solicitud de acceso")
                     .build(),
             )

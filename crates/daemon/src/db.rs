@@ -74,6 +74,8 @@ pub fn open(path: &Path) -> Result<Connection> {
     let c = Connection::open(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     c.execute_batch(SCHEMA)?;
+    // Columnas añadidas en versiones posteriores (falla sin más si ya existen).
+    let _ = c.execute("ALTER TABLE devices ADD COLUMN app_version TEXT", []);
     Ok(c)
 }
 
@@ -203,7 +205,7 @@ pub fn device_active(c: &Connection, id: &str) -> Result<bool> {
 
 pub fn list_devices(c: &Connection) -> Result<Vec<DeviceInfo>> {
     let mut st = c.prepare(
-        "SELECT id, name, user, attestation, created_at, revoked_at FROM devices ORDER BY created_at",
+        "SELECT id, name, user, attestation, created_at, revoked_at, app_version FROM devices ORDER BY created_at",
     )?;
     let rows = st.query_map([], |r| {
         Ok(DeviceInfo {
@@ -213,9 +215,15 @@ pub fn list_devices(c: &Connection) -> Result<Vec<DeviceInfo>> {
             attestation: r.get(3)?,
             created_at: r.get(4)?,
             revoked_at: r.get(5)?,
+            app_version: r.get(6)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn set_app_version(c: &Connection, id: &str, version: &str) -> Result<()> {
+    c.execute("UPDATE devices SET app_version = ?2 WHERE id = ?1", params![id, version])?;
+    Ok(())
 }
 
 pub fn revoke(c: &Connection, id: &str) -> Result<bool> {

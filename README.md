@@ -1,3 +1,5 @@
+<img src="docs/icono.svg" alt="" width="96" align="right">
+
 # MobileLogin
 
 **Inicia sesión en Linux aprobando con la huella en tu móvil Android.** Tu contraseña no se guarda en ningún sitio y sigue funcionando siempre.
@@ -5,6 +7,7 @@
 - Al iniciar sesión o desbloquear GNOME, tu móvil te avisa: pones la huella y entras.
 - Mientras tanto puedes escribir la contraseña como siempre.
 - Sin cuentas, sin nube y sin servicios de Google: el móvil habla directamente con tu PC por la red local, cifrado con TLS 1.3.
+- La app del móvil solo usa la Wi-Fi de casa (nunca datos móviles) y apenas consume batería.
 - Software libre, licencia Apache-2.0.
 
 *English: MobileLogin lets you unlock GNOME/GDM on Linux by approving with your fingerprint on Android. Self-hosted, no cloud, keys in the phone's secure hardware.*
@@ -38,6 +41,12 @@ La app de escritorio también muestra este QR en «App para Android → Mostrar 
 3. Activa **«Iniciar sesión con el móvil»**.
 
 Desde ese momento, al entrar o desbloquear te llegará un aviso al móvil. Si el móvil no está, escribe tu contraseña como siempre.
+
+### Actualizar
+
+- **PC:** vuelve a ejecutar el comando de instalación o instala el nuevo `.deb`.
+- **Móvil:** el paquete del PC trae la app de su misma versión. Cuando el móvil se conecta con una versión anterior, recibe el aviso «Nueva versión de MobileLogin». Al tocarlo, la descarga **desde tu PC**, por la red local y sin Internet, y Android pide confirmar la instalación. Solo se instala si está firmada con la misma clave que la app actual. La primera vez Android pide permitir que MobileLogin instale su propia actualización.
+- Desde la v0.1.0 hay que actualizar una vez a mano (QR de la app de escritorio); a partir de la v0.2.0 las actualizaciones llegan desde el PC.
 
 ### Desinstalar
 
