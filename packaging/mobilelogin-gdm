@@ -3,6 +3,7 @@
 # Activa o desactiva MobileLogin en el login y el desbloqueo de GDM.
 #   mobilelogin-gdm status   → imprime «on» u «off» (no necesita root)
 #   mobilelogin-gdm on|off   → root (la interfaz lo ejecuta con pkexec)
+#   mobilelogin-gdm restart  → root: vuelve a arrancar los servicios de MobileLogin
 # Solo inserta o quita UNA línea antes de «@include common-auth». La contraseña
 # sigue funcionando siempre como alternativa. Antes del primer cambio guarda una
 # copia exacta del fichero original.
@@ -53,8 +54,24 @@ case "${1:-}" in
     if [ -f "$BAK" ] && cmp -s "$F" "$BAK"; then cp -a "$BAK" "$F"; fi
     status
     ;;
+  restart)
+    [ "$(id -u)" = 0 ] || { echo "Hace falta root" >&2; exit 1; }
+    systemctl reset-failed mobilelogind mobilelogin-mdns mobilelogin-credentials 2>/dev/null || true
+    systemctl restart mobilelogind
+    systemctl restart mobilelogin-mdns mobilelogin-credentials || true
+    sleep 1
+    if ! systemctl is-active --quiet mobilelogind; then
+      if ss -ltn 2>/dev/null | grep -q ':47200 '; then
+        echo "El puerto 47200 está ocupado por otro programa" >&2
+      else
+        journalctl -u mobilelogind -n 3 -o cat --no-pager >&2 || true
+      fi
+      exit 1
+    fi
+    echo active
+    ;;
   *)
-    echo "Uso: $0 status|on|off" >&2
+    echo "Uso: $0 status|on|off|restart" >&2
     exit 2
     ;;
 esac

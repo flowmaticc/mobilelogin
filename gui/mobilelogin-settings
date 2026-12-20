@@ -210,6 +210,9 @@ class Window(Adw.ApplicationWindow):
         self.service_row = Adw.ActionRow(title="Servicio", subtitle="Comprobando…")
         self.service_icon = Gtk.Image(icon_name="content-loading-symbolic")
         self.service_row.add_prefix(self.service_icon)
+        self.service_btn = Gtk.Button(label="Arrancar", valign=Gtk.Align.CENTER, visible=False)
+        self.service_btn.connect("clicked", self.on_restart)
+        self.service_row.add_suffix(self.service_btn)
         status.add(self.service_row)
         self.switch = Adw.SwitchRow(
             title="Iniciar sesión con el móvil",
@@ -267,6 +270,20 @@ class Window(Adw.ApplicationWindow):
         active = ok and out.strip() == "active"
         self.service_row.set_subtitle("En marcha" if active else "Detenido: el móvil no podrá aprobar accesos")
         self.service_icon.set_from_icon_name("emblem-ok-symbolic" if active else "dialog-warning-symbolic")
+        self.service_btn.set_visible(not active)
+
+    def on_restart(self, btn):
+        btn.set_sensitive(False)
+
+        def done(ok, _out, err):
+            btn.set_sensitive(True)
+            if ok:
+                self.toast("Servicio en marcha")
+            elif "126" not in err:
+                self.toast(friendly_error(err))
+            self.reload()
+
+        run(["pkexec", GDM, "restart"], done)
 
     def got_gdm(self, ok, out, _err):
         self.switch_busy = True
