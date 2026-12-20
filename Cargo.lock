@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "mobilelogin-ctl"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "clap",
@@ -698,7 +698,7 @@ dependencies = [
 
 [[package]]
 name = "mobilelogin-proto"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "base64",
@@ -712,7 +712,7 @@ dependencies = [
 
 [[package]]
 name = "mobilelogind"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "base64",
@@ -820,7 +820,7 @@ dependencies = [
 
 [[package]]
 name = "phone-sim"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "clap",
