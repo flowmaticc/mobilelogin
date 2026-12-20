@@ -85,6 +85,8 @@ GDM / pantalla de bloqueo
   - No se consulta la lista de revocación de atestaciones de Google, porque requiere Internet.
   - Root en el PC puede saltarse PAM, como con cualquier método de inicio de sesión.
 
+La última auditoría de seguridad y estabilidad está en [docs/auditoria.md](docs/auditoria.md).
+
 ## Desarrollo
 
 | Carpeta | Contenido |

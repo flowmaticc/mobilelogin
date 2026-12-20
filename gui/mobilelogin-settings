@@ -335,7 +335,7 @@ class Window(Adw.ApplicationWindow):
                 app_text = f"\nApp {app}"
                 if latest and app != latest:
                     app_text += f" · se le ofrecerá la {latest} al conectarse"
-            row = Adw.ActionRow(title=d["name"],
+            row = Adw.ActionRow(title=GLib.markup_escape_text(d["name"]),
                                 subtitle=f"Añadido {ago(d['created_at'])} · clave en {where}{verified}{app_text}")
             row.add_prefix(Gtk.Image(icon_name="phone-symbolic"))
             btn = Gtk.Button(label="Quitar", valign=Gtk.Align.CENTER, css_classes=["destructive-action", "flat"])
@@ -403,7 +403,7 @@ class Window(Adw.ApplicationWindow):
         names = {d["id"]: d["name"] for d in self.devices}
         for e in entries:
             title, icon = EVENTS[e["event"]]
-            extra = names.get(e.get("device_id") or "", "")
+            extra = GLib.markup_escape_text(names.get(e.get("device_id") or "", ""))
             row = Adw.ActionRow(title=title, subtitle=ago(e["ts"]) + (f" · {extra}" if extra else ""))
             row.add_prefix(Gtk.Image(icon_name=icon))
             self.activity_group.add(row)

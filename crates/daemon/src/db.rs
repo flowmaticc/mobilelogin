@@ -364,6 +364,22 @@ pub fn redeem_token(c: &Connection, token_hash: &str) -> Result<Option<(String, 
     Ok(row)
 }
 
+/// Borra datos antiguos: solicitudes y tokens de más de 30 días, códigos de vinculación
+/// caducados y auditoría de más de 365 días (o por encima de 50 000 entradas).
+pub fn prune(c: &Connection) -> Result<usize> {
+    let t = now();
+    let mut n = 0;
+    n += c.execute("DELETE FROM requests WHERE created_at < ?1", [t - 30 * 86_400])?;
+    n += c.execute("DELETE FROM tokens WHERE expires_at < ?1", [t - 86_400])?;
+    n += c.execute("DELETE FROM pairing_tokens WHERE expires_at < ?1", [t - 86_400])?;
+    n += c.execute("DELETE FROM audit WHERE ts < ?1", [t - 365 * 86_400])?;
+    n += c.execute(
+        "DELETE FROM audit WHERE id <= (SELECT id FROM audit ORDER BY id DESC LIMIT 1 OFFSET 50000)",
+        [],
+    )?;
+    Ok(n)
+}
+
 /// Transición atómica `approved → consumed`: una aprobación solo se usa una vez.
 pub fn consume(c: &Connection, id: &str) -> Result<bool> {
     let n = c.execute(

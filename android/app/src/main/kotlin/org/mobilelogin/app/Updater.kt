@@ -76,6 +76,14 @@ object Updater {
         val o = offer ?: return false
         val os = out ?: return false
         val data = Proto.unb64(m.getString("data"))
+        if (received + data.size > o.size || o.size > 200L * 1024 * 1024) {
+            os.close()
+            out = null
+            file(ctx).delete()
+            state = "La descarga es más grande de lo anunciado; se cancela."
+            Hub.changed()
+            return false
+        }
         os.write(data)
         digest!!.update(data)
         received += data.size

@@ -164,7 +164,13 @@ const TAG_APPLICATION_ID: u32 = 709;
 ///  - `pubkey_b64`: la clave pública (SPKI DER, base64url) que registra el móvil.
 ///  - `challenge`: el nonce que envió el PC.
 ///  - `biometric`: exigir biometría en cada uso (clave de autorización).
-pub fn verify(chain: &[String], pubkey_b64: &str, challenge: &[u8], biometric: bool) -> Result<Report> {
+pub fn verify(
+    chain: &[String],
+    pubkey_b64: &str,
+    challenge: &[u8],
+    biometric: bool,
+    signers: &[Vec<u8>],
+) -> Result<Report> {
     ensure!((2..=8).contains(&chain.len()), "cadena de atestación de longitud inesperada");
     let ders: Vec<Vec<u8>> = chain
         .iter()
@@ -236,6 +242,16 @@ pub fn verify(chain: &[String], pubkey_b64: &str, challenge: &[u8], biometric: b
         app_id.value.windows(APP_PACKAGE.len()).any(|w| w == APP_PACKAGE.as_bytes()),
         "la clave no pertenece a la app MobileLogin"
     );
+    // Firma de la app: si el paquete del PC indica con qué clave se firman las versiones
+    // publicadas, solo se acepta esa (una app falsa con el mismo nombre no pasa).
+    if !signers.is_empty() {
+        // AttestationApplicationId ::= SEQUENCE { packageInfos SET, signatureDigests SET OF OCTET STRING }
+        let (seq, _) = tlv(app_id.value)?;
+        let parts = children(seq.value)?;
+        let digests = parts.get(1).ok_or_else(|| anyhow!("la atestación no incluye la firma de la app"))?;
+        let found = children(digests.value)?.iter().any(|d| signers.iter().any(|s| s.as_slice() == d.value));
+        ensure!(found, "la app no está firmada con la clave oficial de MobileLogin");
+    }
 
     Ok(Report { level })
 }
@@ -256,11 +272,12 @@ pub fn verify_pairing(
     auth_pub: &str,
     conn_pub: &str,
     challenge: &[u8],
+    signers: &[Vec<u8>],
 ) -> Result<String> {
     let (Some(a), Some(c)) = (auth_chain, conn_chain) else {
         bail!("el móvil no envió la atestación de sus claves");
     };
-    let auth = verify(a, auth_pub, challenge, true).context("atestación de la clave de autorización")?;
-    let conn = verify(c, conn_pub, challenge, false).context("atestación de la clave de conexión")?;
+    let auth = verify(a, auth_pub, challenge, true, signers).context("atestación de la clave de autorización")?;
+    let conn = verify(c, conn_pub, challenge, false, signers).context("atestación de la clave de conexión")?;
     Ok(summary(&auth, &conn))
 }

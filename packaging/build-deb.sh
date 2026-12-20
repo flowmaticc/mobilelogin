@@ -39,8 +39,10 @@ install -D -m 0644 LICENSE "$R/usr/share/doc/mobilelogin/copyright"
 APK_VERSION=""
 if [[ -n "${APK:-}" ]]; then
   install -D -m 0644 "$APK" "$R/usr/share/mobilelogin/MobileLogin.apk"
-  printf '{"version_name": "%s", "version_code": %s, "sha256": "%s"}\n' \
+  # APK_SIGNER_SHA256: huella del certificado de firma; el PC solo vinculará apps firmadas así.
+  printf '{"version_name": "%s", "version_code": %s, "sha256": "%s", "signer_sha256": %s}\n' \
     "$VERSION" "${APK_VERSION_CODE:?falta APK_VERSION_CODE}" "$(sha256sum "$APK" | cut -d' ' -f1)" \
+    "$( [[ -n "${APK_SIGNER_SHA256:-}" ]] && echo "\"$APK_SIGNER_SHA256\"" || echo null )" \
     > "$R/usr/share/mobilelogin/apk.json"
   APK_VERSION="$VERSION"
 fi

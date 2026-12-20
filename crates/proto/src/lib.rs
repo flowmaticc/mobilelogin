@@ -348,6 +348,9 @@ pub struct ApkInfo {
     pub version_name: String,
     pub version_code: i64,
     pub sha256: String,
+    /// SHA-256 del certificado con que se firman las versiones publicadas de la app.
+    #[serde(default)]
+    pub signer_sha256: Option<String>,
 }
 
 /// Codifica en base64url (trozos de la APK).

@@ -108,10 +108,16 @@ fn user_exists(user: &str) -> bool {
     let valid = !user.is_empty()
         && user.len() <= 32
         && user.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
-    valid
-        && std::fs::read_to_string("/etc/passwd")
-            .map(|p| p.lines().any(|l| l.split(':').next() == Some(user)))
-            .unwrap_or(false)
+    if !valid {
+        return false;
+    }
+    // NSS (getpwnam_r): también usuarios de LDAP/SSSD, no solo /etc/passwd.
+    let Ok(cname) = std::ffi::CString::new(user) else { return false };
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    let r = unsafe { libc::getpwnam_r(cname.as_ptr(), &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
+    r == 0 && !out.is_null()
 }
 
 // ---------------------------------------------------------------------------
@@ -134,7 +140,10 @@ fn pair_device(
     conn_chain: Option<&Vec<String>>,
 ) -> Result<(String, String)> {
     ensure!(v == PROTOCOL_VERSION, "versión de protocolo no soportada");
-    ensure!(!name.trim().is_empty() && name.len() <= 64, "nombre de dispositivo no válido");
+    ensure!(
+        !name.trim().is_empty() && name.len() <= 64 && !name.chars().any(char::is_control),
+        "nombre de dispositivo no válido"
+    );
     ensure!(auth_pub != conn_pub, "las dos claves del móvil deben ser distintas");
     let msg = pair_message(&st.host_id, nonce, secret, auth_pub, conn_pub);
     verify(conn_pub, &msg, conn_proof).context("prueba de la clave de conexión no válida")?;
@@ -144,7 +153,14 @@ fn pair_device(
     let att = if auth_chain.is_none() && conn_chain.is_none() && st.allow_unattested {
         format!("SIN VERIFICAR (modo pruebas): {}", attestation.unwrap_or("none"))
     } else {
-        attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?)?
+        let signers: Vec<Vec<u8>> = st
+            .apk
+            .as_ref()
+            .and_then(|(i, _)| i.signer_sha256.as_deref())
+            .and_then(|h| hex::decode(h).ok())
+            .into_iter()
+            .collect();
+        attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?, &signers)?
     };
 
     let db = st.db.lock().unwrap();
@@ -661,15 +677,39 @@ where
     send_json(fr, &CtlResponse::Result { outcome, detail }).await
 }
 
-/// Nombre de usuario de un uid, leído de /etc/passwd.
+/// Nombre de usuario de un uid (NSS: también usuarios de LDAP/SSSD).
 fn user_name(uid: u32) -> Option<String> {
-    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
-    passwd.lines().find_map(|l| {
-        let mut f = l.split(':');
-        let name = f.next()?;
-        let id: u32 = f.nth(1)?.parse().ok()?;
-        (id == uid).then(|| name.to_string())
-    })
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    let r = unsafe { libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
+    if r != 0 || out.is_null() {
+        return None;
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr(pw.pw_name) };
+    name.to_str().ok().map(str::to_string)
+}
+
+/// Máximo de conexiones simultáneas de móviles y de control.
+const MAX_PHONE_CONNS: usize = 128;
+const MAX_CTL_CONNS: usize = 256;
+
+/// Registro con límite: como mucho 30 mensajes por minuto, para que una avalancha de
+/// conexiones no llene el disco con el registro.
+fn log_limited(msg: &str) {
+    use std::sync::atomic::AtomicI64;
+    static WINDOW: AtomicI64 = AtomicI64::new(0);
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let minute = now() / 60;
+    if WINDOW.swap(minute, Ordering::Relaxed) != minute {
+        let dropped = COUNT.swap(0, Ordering::Relaxed).saturating_sub(30);
+        if dropped > 0 {
+            eprintln!("(se omitieron {dropped} mensajes repetidos en el último minuto)");
+        }
+    }
+    if COUNT.fetch_add(1, Ordering::Relaxed) < 30 {
+        eprintln!("{msg}");
+    }
 }
 
 async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
@@ -813,27 +853,56 @@ async fn main() -> Result<()> {
         sock.display()
     );
 
+    // Límite de conexiones simultáneas: una avalancha desde la red no puede agotar los
+    // descriptores del proceso (las de control, que usa PAM, tienen su propio cupo).
+    let phone_slots = Arc::new(tokio::sync::Semaphore::new(MAX_PHONE_CONNS));
+    let ctl_slots = Arc::new(tokio::sync::Semaphore::new(MAX_CTL_CONNS));
     let st_tcp = st.clone();
     tokio::spawn(async move {
         loop {
             match tcp.accept().await {
                 Ok((s, peer)) => {
+                    let Ok(slot) = phone_slots.clone().try_acquire_owned() else {
+                        log_limited(&format!("demasiadas conexiones de móviles; se descarta {peer}"));
+                        continue; // se cierra al soltarla
+                    };
                     let st = st_tcp.clone();
                     let acceptor = acceptor.clone();
                     tokio::spawn(async move {
+                        let _slot = slot;
                         // Sin TLS no hay conversación: un cliente en claro se descarta aquí.
                         let tls = match tokio::time::timeout(Duration::from_secs(15), acceptor.accept(s)).await {
                             Ok(Ok(t)) => t,
-                            Ok(Err(e)) => return eprintln!("móvil {peer}: TLS rechazado: {e}"),
-                            Err(_) => return eprintln!("móvil {peer}: TLS sin completar a tiempo"),
+                            Ok(Err(e)) => return log_limited(&format!("móvil {peer}: TLS rechazado: {e}")),
+                            Err(_) => return log_limited(&format!("móvil {peer}: TLS sin completar a tiempo")),
                         };
                         if let Err(e) = handle_phone(st, tls, peer).await {
-                            eprintln!("móvil {peer}: {e:#}");
+                            log_limited(&format!("móvil {peer}: {e:#}"));
                         }
                     });
                 }
-                Err(e) => eprintln!("error aceptando móvil: {e}"),
+                Err(e) => {
+                    // Sin pausa este bucle giraría sin parar (p. ej., sin descriptores libres).
+                    log_limited(&format!("error aceptando móvil: {e}"));
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
             }
+        }
+    });
+
+    // Mantenimiento: limpieza periódica de datos antiguos.
+    let st_maint = st.clone();
+    tokio::spawn(async move {
+        loop {
+            {
+                let db = st_maint.db.lock().unwrap();
+                match db::prune(&db) {
+                    Ok(n) if n > 0 => eprintln!("mantenimiento: {n} registros antiguos eliminados"),
+                    Ok(_) => {}
+                    Err(e) => eprintln!("mantenimiento: {e:#}"),
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
         }
     });
 
@@ -841,14 +910,22 @@ async fn main() -> Result<()> {
         tokio::select! {
             r = unix.accept() => match r {
                 Ok((s, _)) => {
+                    let Ok(slot) = ctl_slots.clone().try_acquire_owned() else {
+                        log_limited("demasiadas conexiones de control; se descarta una");
+                        continue;
+                    };
                     let st = st.clone();
                     tokio::spawn(async move {
+                        let _slot = slot;
                         if let Err(e) = handle_ctl(st, s).await {
-                            eprintln!("control: {e:#}");
+                            log_limited(&format!("control: {e:#}"));
                         }
                     });
                 }
-                Err(e) => eprintln!("error aceptando control: {e}"),
+                Err(e) => {
+                    log_limited(&format!("error aceptando control: {e}"));
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
             },
             _ = tokio::signal::ctrl_c() => break,
         }

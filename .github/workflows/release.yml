@@ -25,8 +25,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Paquete .deb
         run: |
-          VERSION="${GITHUB_REF_NAME#v}" REPO="$GITHUB_REPOSITORY" \
-            APK=apk/MobileLogin.apk APK_VERSION_CODE="$GITHUB_RUN_NUMBER" packaging/build-deb.sh
+          set -a; . apk/apk-meta.env; set +a
+          VERSION="${GITHUB_REF_NAME#v}" REPO="$GITHUB_REPOSITORY" APK=apk/MobileLogin.apk packaging/build-deb.sh
           cp target/mobilelogin_*_amd64.deb target/mobilelogin_amd64.deb
       - uses: actions/upload-artifact@v4
         with:
@@ -54,16 +54,26 @@ jobs:
           test -n "$KEYSTORE_B64" || { echo "Falta el secreto MOBILELOGIN_KEYSTORE_BASE64"; exit 1; }
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
           export MOBILELOGIN_KEYSTORE="$RUNNER_TEMP/release.jks"
-          export VERSION_NAME="${GITHUB_REF_NAME#v}" VERSION_CODE="$GITHUB_RUN_NUMBER"
+          # versionCode a partir de la versión (1.2.3 → 10203): siempre crece, y Android
+          # solo acepta actualizaciones con un número mayor.
+          VERSION_NAME="${GITHUB_REF_NAME#v}"
+          IFS=. read -r MA MI PA <<<"${VERSION_NAME%%-*}"
+          export VERSION_NAME VERSION_CODE=$(( MA * 10000 + MI * 100 + PA ))
           ./gradlew --no-daemon assembleRelease
           mkdir -p ../out
           cp app/build/outputs/apk/release/app-release.apk ../out/MobileLogin.apk
           cp app/build/outputs/apk/release/app-release.apk "../out/MobileLogin-${GITHUB_REF_NAME}.apk"
           rm -f "$RUNNER_TEMP/release.jks"
+          SIGNER=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs ../out/MobileLogin.apk \
+            | sed -n 's/.*certificate SHA-256 digest: //p' | head -n1)
+          test -n "$SIGNER"
+          printf 'APK_VERSION_CODE=%s\nAPK_SIGNER_SHA256=%s\n' "$VERSION_CODE" "$SIGNER" > ../out/apk-meta.env
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: out/*.apk
+          path: |
+            out/*.apk
+            out/apk-meta.env
 
   release:
     needs: [deb, apk]
@@ -75,7 +85,7 @@ jobs:
           merge-multiple: true
       - name: Sumas SHA-256
         working-directory: dist
-        run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+        run: rm -f apk-meta.env && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - name: Crear la versión
         env:
           GH_TOKEN: ${{ github.token }}
