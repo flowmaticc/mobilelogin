@@ -23,6 +23,8 @@ install -D -m 0755 target/release/mobilelogin-ctl         "$R/usr/sbin/mobilelog
 install -D -m 0755 packaging/mobilelogin-gdm              "$R/usr/sbin/mobilelogin-gdm"
 install -D -m 0755 packaging/mobilelogin-mdns             "$R/usr/sbin/mobilelogin-mdns"
 install -D -m 0755 packaging/mobilelogin-credentials      "$R/usr/sbin/mobilelogin-credentials"
+install -D -m 0755 packaging/mobilelogin-update           "$R/usr/sbin/mobilelogin-update"
+install -D -m 0644 packaging/mobilelogin-update.timer     "$R/usr/lib/systemd/system/mobilelogin-update.timer"
 install -D -m 0644 target/pam_mobilelogin.so              "$R/usr/lib/$MULTIARCH/security/pam_mobilelogin.so"
 install -D -m 0755 gui/mobilelogin-settings               "$R/usr/bin/mobilelogin-settings"
 install -D -m 0644 gui/org.mobilelogin.Settings.desktop   "$R/usr/share/applications/org.mobilelogin.Settings.desktop"
@@ -30,7 +32,7 @@ install -D -m 0644 gui/org.mobilelogin.Settings.svg       "$R/usr/share/icons/hi
 install -D -m 0644 packaging/pam.d/gdm-ovirtcred          "$R/usr/share/mobilelogin/gdm-ovirtcred"
 install -D -m 0644 packaging/org.mobilelogin.policy       "$R/usr/share/polkit-1/actions/org.mobilelogin.policy"
 install -D -m 0644 packaging/org.mobilelogin.credentials.conf "$R/usr/share/dbus-1/system.d/org.mobilelogin.credentials.conf"
-for u in mobilelogind mobilelogin-mdns mobilelogin-credentials; do
+for u in mobilelogind mobilelogin-mdns mobilelogin-credentials mobilelogin-update; do
   install -D -m 0644 "packaging/$u.service" "$R/usr/lib/systemd/system/$u.service"
 done
 install -D -m 0644 LICENSE "$R/usr/share/doc/mobilelogin/copyright"

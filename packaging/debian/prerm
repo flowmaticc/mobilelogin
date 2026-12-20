@@ -4,6 +4,6 @@ set -e
 if [ "$1" = remove ] || [ "$1" = purge ]; then
     # GDM vuelve exactamente a como estaba antes de MobileLogin.
     /usr/sbin/mobilelogin-gdm off >/dev/null 2>&1 || true
-    systemctl disable --now mobilelogin-credentials mobilelogin-mdns mobilelogind >/dev/null 2>&1 || true
+    systemctl disable --now mobilelogin-update.timer mobilelogin-credentials mobilelogin-mdns mobilelogind >/dev/null 2>&1 || true
 fi
 exit 0

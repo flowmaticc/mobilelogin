@@ -20,6 +20,11 @@ object Notifications {
 
     fun ensureChannels(ctx: Context) {
         nm(ctx).createNotificationChannel(
+            NotificationChannel(CH_UPD, "Actualizaciones", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Cuando tu PC trae una versión nueva de la app"
+            },
+        )
+        nm(ctx).createNotificationChannel(
             NotificationChannel(CH_CONN, "Conexión con el PC", NotificationManager.IMPORTANCE_MIN).apply {
                 description = "Aviso permanente mientras la app espera solicitudes"
                 setShowBadge(false)
@@ -49,6 +54,21 @@ object Notifications {
                 .setContentTitle("Nueva versión de MobileLogin (${o.versionName})")
                 .setContentText("Tu PC «${o.hostName}» la trae. Toca para actualizar.")
                 .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
+    /** La actualización ya está descargada y Android pide confirmarla. */
+    fun showUpdateConfirm(ctx: Context, confirm: Intent) {
+        val pi = PendingIntent.getActivity(ctx, UPDATE_ID + 1, confirm, PendingIntent.FLAG_IMMUTABLE)
+        nm(ctx).notify(
+            UPDATE_ID,
+            Notification.Builder(ctx, CH_UPD)
+                .setSmallIcon(R.drawable.ic_stat_mobilelogin)
+                .setContentTitle("Actualización de MobileLogin lista")
+                .setContentText("Toca para terminar de instalarla.")
+                .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build(),
         )

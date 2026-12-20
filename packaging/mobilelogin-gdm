@@ -4,6 +4,7 @@
 #   mobilelogin-gdm status   → imprime «on» u «off» (no necesita root)
 #   mobilelogin-gdm on|off   → root (la interfaz lo ejecuta con pkexec)
 #   mobilelogin-gdm restart  → root: vuelve a arrancar los servicios de MobileLogin
+#   mobilelogin-gdm update   → root: busca e instala ahora la última versión
 # Solo inserta o quita UNA línea antes de «@include common-auth». La contraseña
 # sigue funcionando siempre como alternativa. Antes del primer cambio guarda una
 # copia exacta del fichero original.
@@ -54,6 +55,12 @@ case "${1:-}" in
     if [ -f "$BAK" ] && cmp -s "$F" "$BAK"; then cp -a "$BAK" "$F"; fi
     status
     ;;
+  update)
+    [ "$(id -u)" = 0 ] || { echo "Hace falta root" >&2; exit 1; }
+    # Se ejecuta como servicio para que la actualización no muera con esta ventana.
+    systemctl start mobilelogin-update.service
+    journalctl -u mobilelogin-update.service -n 1 -o cat --no-pager
+    ;;
   restart)
     [ "$(id -u)" = 0 ] || { echo "Hace falta root" >&2; exit 1; }
     systemctl reset-failed mobilelogind mobilelogin-mdns mobilelogin-credentials 2>/dev/null || true
@@ -71,7 +78,7 @@ case "${1:-}" in
     echo active
     ;;
   *)
-    echo "Uso: $0 status|on|off|restart" >&2
+    echo "Uso: $0 status|on|off|restart|update" >&2
     exit 2
     ;;
 esac

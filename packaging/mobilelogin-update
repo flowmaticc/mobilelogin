@@ -1,0 +1,46 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Actualizador automático de MobileLogin (lo ejecuta el temporizador mobilelogin-update.timer).
+# Consulta la última versión publicada en GitHub; si es más nueva que la instalada, descarga
+# el .deb, comprueba su SHA-256 con el SHA256SUMS de la misma publicación y lo instala.
+# El paquete del PC lleva dentro la app de Android: tras actualizar, el PC se la ofrece al móvil.
+#   Desactivar: AUTO_UPDATE=no en /etc/mobilelogin/update.conf
+#   Forzar una comprobación ahora: mobilelogin-update --now
+set -euo pipefail
+
+CONF=/etc/mobilelogin/update.conf
+AUTO_UPDATE=yes
+[[ -r "$CONF" ]] && . "$CONF"
+if [[ "${1:-}" != --now && "$AUTO_UPDATE" != yes ]]; then
+  echo "Actualizaciones automáticas desactivadas en $CONF"
+  exit 0
+fi
+[[ "$(id -u)" == 0 ]] || { echo "Hace falta root" >&2; exit 1; }
+
+REPO="$(python3 -c 'import json; print(json.load(open("/usr/share/mobilelogin/project.json"))["repo"])')"
+ARCH="$(dpkg --print-architecture)"
+INSTALLED="$(dpkg-query -W -f='${Version}' mobilelogin)"
+LATEST="$(curl -fsSL --max-time 30 -H 'Accept: application/vnd.github+json' \
+  "https://api.github.com/repos/$REPO/releases/latest" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')"
+
+if ! dpkg --compare-versions "$LATEST" gt "$INSTALLED"; then
+  echo "MobileLogin está al día ($INSTALLED)"
+  exit 0
+fi
+
+echo "Actualizando MobileLogin $INSTALLED → $LATEST"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+BASE="https://github.com/$REPO/releases/download/v$LATEST"
+curl -fsSL --max-time 300 -o "$TMP/mobilelogin_${ARCH}.deb" "$BASE/mobilelogin_${ARCH}.deb"
+curl -fsSL --max-time 30 -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS"
+(cd "$TMP" && grep " mobilelogin_${ARCH}.deb\$" SHA256SUMS | sha256sum -c --quiet -) \
+  || { echo "La suma SHA-256 no coincide; no se instala" >&2; exit 1; }
+# El paquete descargado tiene que ser exactamente la versión anunciada.
+[[ "$(dpkg-deb -f "$TMP/mobilelogin_${ARCH}.deb" Package Version | tr '\n' ' ')" == "mobilelogin $LATEST " ]] \
+  || { echo "El paquete descargado no es mobilelogin $LATEST; no se instala" >&2; exit 1; }
+
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o DPkg::Lock::Timeout=600 \
+  -o Dpkg::Options::=--force-confold "$TMP/mobilelogin_${ARCH}.deb"
+echo "MobileLogin actualizado a $LATEST"

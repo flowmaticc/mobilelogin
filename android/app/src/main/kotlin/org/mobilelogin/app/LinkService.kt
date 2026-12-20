@@ -210,7 +210,12 @@ class LinkService : Service() {
                                 )
                                 main.post { Updater.offered(this@LinkService, o) }
                             }
-                            "update_chunk" -> Updater.chunk(this@LinkService, m)
+                            "update_chunk" -> if (Updater.chunk(this@LinkService, m) && Updater.silent) {
+                                main.post {
+                                    runCatching { Updater.install(this@LinkService) }
+                                        .onFailure { Hub.note("No se pudo instalar la actualización: ${it.message}") }
+                                }
+                            }
                             "cancel" -> {
                                 val id = m.getString("request_id")
                                 main.post { Hub.cancel(this@LinkService, id) }

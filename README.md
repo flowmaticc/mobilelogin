@@ -44,9 +44,13 @@ Desde ese momento, al entrar o desbloquear te llegará un aviso al móvil. Si el
 
 ### Actualizar
 
-- **PC:** vuelve a ejecutar el comando de instalación o instala el nuevo `.deb`.
-- **Móvil:** el paquete del PC trae la app de su misma versión. Cuando el móvil se conecta con una versión anterior, recibe el aviso «Nueva versión de MobileLogin». Al tocarlo, la descarga **desde tu PC**, por la red local y sin Internet, y Android pide confirmar la instalación. Solo se instala si está firmada con la misma clave que la app actual. La primera vez Android pide permitir que MobileLogin instale su propia actualización.
-- Desde la v0.1.0 hay que actualizar una vez a mano (QR de la app de escritorio); a partir de la v0.2.0 las actualizaciones llegan desde el PC.
+**Todo se actualiza solo:**
+
+- **PC:** un temporizador de systemd busca versiones nuevas al arrancar y cada 6 horas. Las descarga de las publicaciones de GitHub, comprueba su SHA-256 y las instala. Es lo único que usa Internet. Se desactiva con `AUTO_UPDATE=no` en `/etc/mobilelogin/update.conf`; también hay un botón «Buscar ahora» en la app de escritorio.
+- **Móvil:** el paquete del PC trae la app de su misma versión. Cuando el móvil se conecta con una versión anterior, la descarga **desde tu PC**, por la red local y sin Internet. Android solo la instala si está firmada con la misma clave que la app actual.
+  - La primera actualización desde el PC pide tu confirmación: Android tiene que permitir que MobileLogin instale su propia actualización.
+  - Desde entonces, en Android 12 o posterior, se instalan solas en segundo plano.
+- Desde la v0.1.0 hay que actualizar la app una vez a mano (QR de la app de escritorio).
 
 ### Desinstalar
 

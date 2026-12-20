@@ -35,6 +35,18 @@ object Updater {
     @Volatile var offer: Offer? = null
     @Volatile var received: Long = 0
     @Volatile var state: String = ""
+    /** Descarga e instalación en segundo plano, sin intervención (la inicia el servicio). */
+    @Volatile var silent = false
+
+    /**
+     * Android 12+ permite que una app se actualice a sí misma sin preguntar si fue ella
+     * quien instaló la versión actual. La primera actualización desde el PC necesita la
+     * confirmación del usuario; desde entonces, las siguientes son silenciosas.
+     */
+    fun canUpdateSilently(ctx: Context): Boolean =
+        Build.VERSION.SDK_INT >= 31 && ctx.packageManager.canRequestPackageInstalls() &&
+            runCatching { ctx.packageManager.getInstallSourceInfo(ctx.packageName).installingPackageName }
+                .getOrNull() == ctx.packageName
     private var out: FileOutputStream? = null
     private var digest: MessageDigest? = null
 
@@ -43,13 +55,21 @@ object Updater {
     fun versionCode(ctx: Context): Long = ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode
     fun versionName(ctx: Context): String = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?"
 
-    /** El PC ofrece una versión nueva: se avisa con una notificación (una vez por versión). */
+    /**
+     * El PC ofrece una versión nueva. Si se puede, se descarga e instala sola; si no, se
+     * avisa con una notificación (una vez por versión).
+     */
     fun offered(ctx: Context, o: Offer) {
         val already = offer?.versionName == o.versionName
         offer = o
         if (!already) {
             Hub.note("${o.hostName} trae la versión ${o.versionName} de la app")
-            Notifications.showUpdate(ctx, o)
+            if (canUpdateSilently(ctx)) {
+                silent = true
+                if (!request(ctx)) Notifications.showUpdate(ctx, o)
+            } else {
+                Notifications.showUpdate(ctx, o)
+            }
         }
         Hub.changed()
     }
@@ -111,6 +131,9 @@ object Updater {
         val pi = ctx.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(ctx.packageName)
+            if (Build.VERSION.SDK_INT >= 31) {
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
         }
         val id = pi.createSession(params)
         pi.openSession(id).use { s ->
@@ -138,10 +161,17 @@ class InstallReceiver : BroadcastReceiver() {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                 } else {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
-                }
-                confirm?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                } ?: return
+                confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // Con la app a la vista se abre la confirmación; en segundo plano Android no
+                // deja abrir pantallas, así que se avisa con una notificación.
+                if (Hub.visible > 0) context.startActivity(confirm)
+                else Notifications.showUpdateConfirm(context, confirm)
             }
-            PackageInstaller.STATUS_SUCCESS -> Updater.state = "Actualizada"
+            PackageInstaller.STATUS_SUCCESS -> {
+                Updater.state = "Actualizada"
+                Hub.note("App actualizada")
+            }
             else -> {
                 val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "error desconocido"
                 Updater.state = "No se pudo instalar: $msg. Si la app se instaló de otra fuente, desinstálala y descarga la versión del PC."
@@ -214,7 +244,7 @@ class UpdateActivity : Activity() {
         status.text = Updater.state
         button.text = "Actualizar"
         button.isEnabled = !installing
-        if (Updater.state.startsWith("Descargada") && !installing) {
+        if (Updater.state.startsWith("Descargada") && !installing && !Updater.silent) {
             installing = true
             runCatching { Updater.install(this) }.onFailure {
                 Updater.state = "No se pudo iniciar la instalación: ${it.message}"
@@ -225,6 +255,7 @@ class UpdateActivity : Activity() {
     }
 
     private fun start() {
+        Updater.silent = false
         if (!packageManager.canRequestPackageInstalls()) {
             status.text = "Android pide permiso para que MobileLogin instale su propia actualización. Actívalo y vuelve."
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))

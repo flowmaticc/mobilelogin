@@ -221,6 +221,19 @@ class Window(Adw.ApplicationWindow):
         status.add(self.switch)
         page.add(status)
 
+        # --- Versión y actualizaciones
+        upd = Adw.PreferencesGroup(title="Actualizaciones")
+        self.version_row = Adw.ActionRow(
+            title=f"MobileLogin {PROJECT.get('version', '')}",
+            subtitle="Se actualiza solo: el PC busca versiones nuevas al arrancar y cada 6 horas, "
+                     "y lleva la app del móvil a la misma versión.")
+        self.version_row.add_prefix(Gtk.Image(icon_name="software-update-available-symbolic"))
+        self.update_btn = Gtk.Button(label="Buscar ahora", valign=Gtk.Align.CENTER)
+        self.update_btn.connect("clicked", self.on_update)
+        self.version_row.add_suffix(self.update_btn)
+        upd.add(self.version_row)
+        page.add(upd)
+
         # --- App del móvil
         apk = Adw.PreferencesGroup(title="App para Android")
         apk_row = Adw.ActionRow(title="Descarga MobileLogin en tu móvil",
@@ -365,6 +378,21 @@ class Window(Adw.ApplicationWindow):
 
         dlg.connect("response", answered)
         dlg.present(self)
+
+    def on_update(self, btn):
+        btn.set_sensitive(False)
+        btn.set_label("Buscando…")
+
+        def done(ok, out, err):
+            btn.set_sensitive(True)
+            btn.set_label("Buscar ahora")
+            text = (out or "").strip().splitlines()[-1:] or [""]
+            if ok:
+                self.toast(text[0] or "Búsqueda terminada")
+            elif "126" not in err:
+                self.toast(friendly_error(err))
+
+        run(["pkexec", GDM, "update"], done)
 
     def on_apk(self, _btn):
         def done(ok, out, err):

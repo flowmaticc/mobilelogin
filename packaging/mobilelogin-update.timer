@@ -1,0 +1,11 @@
+[Unit]
+Description=MobileLogin: buscar actualizaciones al arrancar y cada 6 horas
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=6h
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
