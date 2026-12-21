@@ -174,6 +174,12 @@ fn pair_device(
             .and_then(|h| hex::decode(h).ok())
             .into_iter()
             .collect();
+        // Sin la huella de la firma oficial cualquier app con el mismo nombre podría
+        // vincularse: solo se permite en modo de pruebas.
+        ensure!(
+            !signers.is_empty() || st.allow_unattested,
+            "este PC no sabe cuál es la firma oficial de la app (falta apk.json); no se vincula"
+        );
         attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?, &signers)?
     };
 

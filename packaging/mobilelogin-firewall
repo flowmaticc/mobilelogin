@@ -1,0 +1,55 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Reglas de ufw de MobileLogin: solo se admite el móvil desde direcciones de RED LOCAL
+# (rangos privados y de enlace local), nunca desde Internet.
+#   mobilelogin-firewall on    añade las reglas (si ufw está activo) y quita las antiguas
+#   mobilelogin-firewall off   quita todas las reglas de MobileLogin (y solo esas)
+#   mobilelogin-firewall status
+# Sin ufw, o con ufw inactivo, no hace nada: el servicio sigue exigiendo TLS con certificado
+# fijado y la firma del móvil, el cortafuegos solo reduce quién puede llegar a intentarlo.
+# Las redes públicas (cafeterías, hoteles) también usan rangos privados: ahí conviene apagar
+# el inicio con el móvil; el cortafuegos no distingue tu Wi-Fi de casa de otra.
+set -u
+# La salida de ufw se lee en inglés («Status: active»), sea cual sea el idioma del sistema.
+export LC_ALL=C
+PORT=47200
+NETS="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 fe80::/10 fc00::/7"
+
+have_ufw() { command -v ufw >/dev/null 2>&1; }
+active() { have_ufw && ufw status 2>/dev/null | grep -q "Status: active"; }
+
+rules_off() {
+  # Reglas antiguas (hasta 0.2.8), abiertas a cualquier origen: solo si llevan nuestro comentario.
+  if ufw status 2>/dev/null | grep -E "^47200/tcp .*# MobileLogin\$" >/dev/null; then
+    ufw delete allow 47200/tcp >/dev/null 2>&1 || true
+  fi
+  if ufw status 2>/dev/null | grep -E "^5353/udp .*# MobileLogin mDNS\$" >/dev/null; then
+    ufw delete allow 5353/udp >/dev/null 2>&1 || true
+  fi
+}
+
+case "${1:-}" in
+  on)
+    active || exit 0
+    rules_off
+    for n in $NETS; do
+      ufw allow from "$n" to any port "$PORT" proto tcp comment 'MobileLogin (red local)' >/dev/null 2>&1 || true
+      ufw allow from "$n" to any port 5353 proto udp comment 'MobileLogin mDNS (red local)' >/dev/null 2>&1 || true
+    done
+    ;;
+  off)
+    have_ufw || exit 0
+    rules_off
+    for n in $NETS; do
+      ufw delete allow from "$n" to any port "$PORT" proto tcp >/dev/null 2>&1 || true
+      ufw delete allow from "$n" to any port 5353 proto udp >/dev/null 2>&1 || true
+    done
+    ;;
+  status)
+    if ! have_ufw; then echo "ufw no está instalado"; exit 0; fi
+    active || echo "ufw está desactivado"
+    ufw status 2>/dev/null | grep "MobileLogin" || echo "sin reglas de MobileLogin"
+    ;;
+  *) echo "uso: $0 on|off|status" >&2; exit 2 ;;
+esac
+exit 0

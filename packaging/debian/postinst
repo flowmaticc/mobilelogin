@@ -10,11 +10,9 @@ if [ "$1" = configure ]; then
     systemctl enable --now mobilelogin-update.timer >/dev/null 2>&1 || true
     systemctl restart mobilelogind || true
     systemctl restart mobilelogin-mdns mobilelogin-credentials || true
-    # Si el cortafuegos está activo, se abre solo lo necesario en la red local.
-    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
-        ufw allow 47200/tcp comment 'MobileLogin' >/dev/null || true
-        ufw allow 5353/udp comment 'MobileLogin mDNS' >/dev/null || true
-    fi
+    # Si el cortafuegos está activo, se abre solo lo necesario y solo para la red local.
+    # Solo desde la red local (rangos privados); quita las reglas abiertas de versiones antiguas.
+    /usr/sbin/mobilelogin-firewall on || true
     # En una actualización se renuevan los sitios donde estaba activo el móvil.
     /usr/sbin/mobilelogin-gdm status-all 2>/dev/null | while read -r site state; do
         [ "$state" = on ] && /usr/sbin/mobilelogin-gdm on "$site" >/dev/null 2>&1 || true

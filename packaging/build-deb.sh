@@ -24,6 +24,7 @@ install -D -m 0755 packaging/mobilelogin-gdm              "$R/usr/sbin/mobilelog
 install -D -m 0755 packaging/mobilelogin-mdns             "$R/usr/sbin/mobilelogin-mdns"
 install -D -m 0755 packaging/mobilelogin-credentials      "$R/usr/sbin/mobilelogin-credentials"
 install -D -m 0755 packaging/mobilelogin-update           "$R/usr/sbin/mobilelogin-update"
+install -D -m 0755 packaging/mobilelogin-firewall         "$R/usr/sbin/mobilelogin-firewall"
 install -D -m 0644 packaging/mobilelogin-update.timer     "$R/usr/lib/systemd/system/mobilelogin-update.timer"
 install -D -m 0644 target/pam_mobilelogin.so              "$R/usr/lib/$MULTIARCH/security/pam_mobilelogin.so"
 install -D -m 0755 gui/mobilelogin-settings               "$R/usr/bin/mobilelogin-settings"
