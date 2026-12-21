@@ -690,9 +690,76 @@ fn user_name(uid: u32) -> Option<String> {
     name.to_str().ok().map(str::to_string)
 }
 
-/// Máximo de conexiones simultáneas de móviles y de control.
+/// Máximo de conexiones simultáneas de móviles.
 const MAX_PHONE_CONNS: usize = 128;
-const MAX_CTL_CONNS: usize = 256;
+
+/// Cupos del socket de control. PAM (sudo, polkit, GDM) siempre llama como root, así que
+/// root tiene un cupo propio que los demás usuarios no pueden ocupar; además, cada usuario
+/// sin privilegios tiene un tope para que uno solo no agote el cupo compartido.
+const MAX_CTL_PRIVILEGED: usize = 128;
+const MAX_CTL_UNPRIVILEGED: usize = 64;
+const MAX_CTL_PER_UID: usize = 8;
+/// Tiempo para recibir la primera petición de una conexión de control. Los clientes
+/// legítimos (PAM, mobilelogin-ctl) la envían nada más conectar.
+const CTL_FIRST_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Conexiones de control abiertas por cada uid sin privilegios.
+type UidCounts = Arc<Mutex<HashMap<u32, usize>>>;
+
+/// Reparto de los cupos del socket de control (ver constantes anteriores).
+struct CtlLimits {
+    privileged: Arc<tokio::sync::Semaphore>,
+    unprivileged: Arc<tokio::sync::Semaphore>,
+    per_uid: UidCounts,
+    per_uid_max: usize,
+}
+
+/// Plaza ocupada por una conexión de control; se libera al soltarla.
+struct CtlPermit {
+    _slot: tokio::sync::OwnedSemaphorePermit,
+    uid_slot: Option<(u32, UidCounts)>,
+}
+
+impl Drop for CtlPermit {
+    fn drop(&mut self) {
+        if let Some((uid, map)) = self.uid_slot.take() {
+            let mut m = map.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(n) = m.get_mut(&uid) {
+                *n -= 1;
+                if *n == 0 {
+                    m.remove(&uid);
+                }
+            }
+        }
+    }
+}
+
+impl CtlLimits {
+    fn new(privileged: usize, unprivileged: usize, per_uid: usize) -> Self {
+        Self {
+            privileged: Arc::new(tokio::sync::Semaphore::new(privileged)),
+            unprivileged: Arc::new(tokio::sync::Semaphore::new(unprivileged)),
+            per_uid: Arc::new(Mutex::new(HashMap::new())),
+            per_uid_max: per_uid,
+        }
+    }
+
+    /// Plaza para una conexión de `uid`, o None si su cupo está lleno.
+    fn try_admit(&self, uid: u32, privileged: bool) -> Option<CtlPermit> {
+        if privileged {
+            let slot = self.privileged.clone().try_acquire_owned().ok()?;
+            return Some(CtlPermit { _slot: slot, uid_slot: None });
+        }
+        let mut m = self.per_uid.lock().unwrap_or_else(|e| e.into_inner());
+        let n = m.entry(uid).or_insert(0);
+        if *n >= self.per_uid_max {
+            return None;
+        }
+        let slot = self.unprivileged.clone().try_acquire_owned().ok()?;
+        *n += 1;
+        Some(CtlPermit { _slot: slot, uid_slot: Some((uid, self.per_uid.clone())) })
+    }
+}
 
 /// Registro con límite: como mucho 30 mensajes por minuto, para que una avalancha de
 /// conexiones no llene el disco con el registro.
@@ -726,9 +793,13 @@ async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
         // puede pedir datos públicos como Info.
         Some(user_name(uid).unwrap_or_default())
     };
-    let req: CtlRequest = match recv_json(&mut fr).await? {
-        Some(r) => r,
-        None => return Ok(()),
+    // Sin plazo, un cliente que conecta y no envía nada ocuparía su plaza para siempre.
+    let req: CtlRequest = match tokio::time::timeout(CTL_FIRST_REQUEST_TIMEOUT, recv_json(&mut fr)).await {
+        Ok(r) => match r? {
+            Some(r) => r,
+            None => return Ok(()),
+        },
+        Err(_) => bail!("uid {uid}: sin petición en {} s; se cierra", CTL_FIRST_REQUEST_TIMEOUT.as_secs()),
     };
     let denied = || Ok(CtlResponse::Error { message: "no autorizado: hace falta ser administrador".into() });
     let reply = match (req, caller.as_deref()) {
@@ -856,7 +927,7 @@ async fn main() -> Result<()> {
     // Límite de conexiones simultáneas: una avalancha desde la red no puede agotar los
     // descriptores del proceso (las de control, que usa PAM, tienen su propio cupo).
     let phone_slots = Arc::new(tokio::sync::Semaphore::new(MAX_PHONE_CONNS));
-    let ctl_slots = Arc::new(tokio::sync::Semaphore::new(MAX_CTL_CONNS));
+    let ctl_limits = CtlLimits::new(MAX_CTL_PRIVILEGED, MAX_CTL_UNPRIVILEGED, MAX_CTL_PER_UID);
     let st_tcp = st.clone();
     tokio::spawn(async move {
         loop {
@@ -910,8 +981,10 @@ async fn main() -> Result<()> {
         tokio::select! {
             r = unix.accept() => match r {
                 Ok((s, _)) => {
-                    let Ok(slot) = ctl_slots.clone().try_acquire_owned() else {
-                        log_limited("demasiadas conexiones de control; se descarta una");
+                    // El uid lo da el kernel (SO_PEERCRED), no el cliente.
+                    let Ok(uid) = s.peer_cred().map(|c| c.uid()) else { continue };
+                    let Some(slot) = ctl_limits.try_admit(uid, uid == 0 || uid == st.my_uid) else {
+                        log_limited(&format!("demasiadas conexiones de control del uid {uid}; se descarta una"));
                         continue;
                     };
                     let st = st.clone();
@@ -932,4 +1005,40 @@ async fn main() -> Result<()> {
     }
     let _ = std::fs::remove_file(&sock);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn un_usuario_no_agota_el_cupo_de_root() {
+        let l = CtlLimits::new(2, 3, 2);
+        // El uid 1000 solo consigue su tope por usuario…
+        let a: Vec<_> = (0..5).filter_map(|_| l.try_admit(1000, false)).collect();
+        assert_eq!(a.len(), 2);
+        // …otro usuario usa lo que queda del cupo compartido…
+        let b: Vec<_> = (0..5).filter_map(|_| l.try_admit(1001, false)).collect();
+        assert_eq!(b.len(), 1);
+        assert!(l.try_admit(1002, false).is_none());
+        // …y root (PAM) sigue teniendo su cupo propio.
+        let r1 = l.try_admit(0, true);
+        let r2 = l.try_admit(0, true);
+        assert!(r1.is_some() && r2.is_some());
+        assert!(l.try_admit(0, true).is_none());
+    }
+
+    #[test]
+    fn las_plazas_se_liberan_al_cerrar() {
+        let l = CtlLimits::new(1, 2, 1);
+        let p = l.try_admit(1000, false).unwrap();
+        assert!(l.try_admit(1000, false).is_none());
+        drop(p);
+        assert!(l.try_admit(1000, false).is_some());
+        assert!(l.per_uid.lock().unwrap().is_empty(), "el contador se borra al liberar");
+        let r = l.try_admit(0, true).unwrap();
+        assert!(l.try_admit(0, true).is_none());
+        drop(r);
+        assert!(l.try_admit(0, true).is_some());
+    }
 }

@@ -134,6 +134,9 @@ class LinkService : Service() {
         @Volatile var connected = false
             private set
 
+        /** Ya se avisó de la VPN en este periodo sin conexión (para no repetir la nota). */
+        private var vpnWarned = false
+
         private fun status(s: String) {
             Hub.setStatus(p.hostId, s)
             main.post { updateOngoing(); updateWatcher() }
@@ -229,7 +232,12 @@ class LinkService : Service() {
                 Hub.links.remove(p.hostId)?.close()
                 connected = false
                 if (running) {
-                    status("Sin conexión · reintentando")
+                    // Una VPN del móvil (por ejemplo, un bloqueador de anuncios) suele impedir
+                    // llegar a la red local: se explica en vez de reintentar sin más.
+                    val vpn = vpnActive()
+                    if (vpn && !vpnWarned) Hub.note(VPN_HINT)
+                    vpnWarned = vpn
+                    status(if (vpn) VPN_HINT else "Sin conexión · reintentando")
                     try {
                         synchronized(wake) { wake.wait(wait) }
                     } catch (_: InterruptedException) {
@@ -248,6 +256,13 @@ class LinkService : Service() {
             main.post { updateOngoing() }
         }
     }
+
+    /** La red que usa esta app pasa por una VPN (MobileLogin no está excluida de ella). */
+    private fun vpnActive(): Boolean = runCatching {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        cm.getNetworkCapabilities(cm.activeNetwork)
+            ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
+    }.getOrDefault(false)
 
     // ------------------------------------------------------------ vigía de la red local
 
@@ -303,6 +318,9 @@ class LinkService : Service() {
     }
 
     companion object {
+        private const val VPN_HINT =
+            "Una VPN del móvil impide llegar al PC. Añade MobileLogin como excepción en esa app de VPN."
+
         /** Arranca el servicio o le avisa de que la lista de PC ha cambiado. */
         fun sync(ctx: Context) {
             if (Store.all(ctx).isEmpty()) {
