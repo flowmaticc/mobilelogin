@@ -109,14 +109,17 @@ struct opts {
     const char *sock_path;
     const char *mode; /* wait | notify | token */
     int timeout;
+    int require; /* «contraseña y móvil»: sin aprobación del móvil, se deniega */
     int debug;
 };
 
 static struct opts parse_opts(pam_handle_t *pamh, int argc, const char **argv) {
-    struct opts o = {.sock_path = DEFAULT_SOCKET, .mode = "wait", .timeout = DEFAULT_TIMEOUT, .debug = 0};
+    struct opts o = {.sock_path = DEFAULT_SOCKET, .mode = "wait", .timeout = DEFAULT_TIMEOUT, .require = 0, .debug = 0};
     for (int i = 0; i < argc; i++) {
         if (strncmp(argv[i], "timeout=", 8) == 0)
             o.timeout = atoi(argv[i] + 8);
+        else if (strcmp(argv[i], "require") == 0)
+            o.require = 1;
         else if (strncmp(argv[i], "socket=", 7) == 0)
             o.sock_path = argv[i] + 7;
         else if (strncmp(argv[i], "mode=", 5) == 0)
@@ -301,7 +304,9 @@ static int do_wait(pam_handle_t *pamh, const struct opts *o, int quiet) {
         if (STARTS(line, "{\"event\":\"pending\"")) {
             char code[7];
             read_code(line, code);
-            if (!quiet)
+            if (!quiet && o->require)
+                pam_info(pamh, "Aprueba en tu móvil · código %s (obligatorio: tienes %d s)", code, timeout);
+            else if (!quiet)
                 pam_info(pamh, "Aprueba en tu móvil · código %s (o recházalo, o espera %d s, para usar la contraseña)",
                          code, timeout);
             continue;
@@ -312,7 +317,7 @@ static int do_wait(pam_handle_t *pamh, const struct opts *o, int quiet) {
         } else if (STARTS(line, "{\"event\":\"result\",\"outcome\":\"denied\"")) {
             rc = PAM_AUTH_ERR;
             outcome = "rechazado en el móvil";
-            if (!quiet)
+            if (!quiet && !o->require)
                 pam_info(pamh, "Acceso rechazado en el móvil. Puedes usar la contraseña.");
         } else if (STARTS(line, "{\"event\":\"result\",\"outcome\":\"expired\"")) {
             rc = PAM_AUTH_ERR;
@@ -338,7 +343,15 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
         return do_notify(pamh, &o, quiet);
     if (strcmp(o.mode, "token") == 0)
         return do_token(pamh, &o);
-    return do_wait(pamh, &o, quiet);
+    int rc = do_wait(pamh, &o, quiet);
+    /* «Contraseña y móvil»: la contraseña ya se comprobó antes en la pila; sin la
+     * aprobación del móvil (rechazo, caducidad, sin móvil, sin servicio) se deniega. */
+    if (o.require && rc != PAM_SUCCESS) {
+        if (!quiet)
+            pam_error(pamh, "Este acceso exige además aprobarlo en el móvil, y no se aprobó.");
+        return PAM_AUTH_ERR;
+    }
+    return rc;
 }
 
 /*

@@ -32,7 +32,6 @@ install -D -m 0755 gui/mobilelogin-badge                  "$R/usr/bin/mobilelogi
 install -D -m 0644 gui/org.mobilelogin.Badge.desktop      "$R/etc/xdg/autostart/org.mobilelogin.Badge.desktop"
 install -D -m 0644 gui/org.mobilelogin.Settings.desktop   "$R/usr/share/applications/org.mobilelogin.Settings.desktop"
 install -D -m 0644 gui/org.mobilelogin.Settings.svg       "$R/usr/share/icons/hicolor/scalable/apps/org.mobilelogin.Settings.svg"
-install -D -m 0644 packaging/pam.d/gdm-ovirtcred          "$R/usr/share/mobilelogin/gdm-ovirtcred"
 install -D -m 0644 packaging/clave-actualizaciones.pem   "$R/usr/share/mobilelogin/clave-actualizaciones.pem"
 install -D -m 0644 packaging/org.mobilelogin.policy       "$R/usr/share/polkit-1/actions/org.mobilelogin.policy"
 install -D -m 0644 packaging/org.mobilelogin.credentials.conf "$R/usr/share/dbus-1/system.d/org.mobilelogin.credentials.conf"

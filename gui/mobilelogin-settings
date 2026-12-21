@@ -47,6 +47,13 @@ EVENTS = {
     "device_revoked": ("Móvil quitado", "list-remove-symbolic"),
     "decision_rejected": ("Respuesta rechazada por seguridad", "dialog-warning-symbolic"),
     "login_failed": ("Conexión rechazada de un móvil no autorizado", "dialog-warning-symbolic"),
+    "pair_failed": ("Vinculación rechazada", "dialog-warning-symbolic"),
+    "action_lock": ("Pantalla bloqueada desde el móvil", "system-lock-screen-symbolic"),
+    "action_logout": ("Sesión cerrada desde el móvil", "system-log-out-symbolic"),
+    "action_reboot": ("Reinicio pedido desde el móvil", "system-reboot-symbolic"),
+    "action_poweroff": ("Apagado pedido desde el móvil", "system-shutdown-symbolic"),
+    "action_unpair": ("Móvil quitado desde el propio móvil", "list-remove-symbolic"),
+    "action_rejected": ("Acción del móvil rechazada por seguridad", "dialog-warning-symbolic"),
 }
 
 
@@ -80,16 +87,20 @@ def run(argv, done):
     proc.communicate_utf8_async(None, None, finished)
 
 
-# Sitios donde el móvil puede sustituir a la contraseña (ver mobilelogin-gdm).
+# Sitios donde interviene el móvil (ver mobilelogin-gdm). El último campo dice si admite
+# «contraseña y móvil» (la pantalla de inicio no: queda para recuperar el equipo).
 SITES = [
     ("gdm", "Pantalla de inicio y de bloqueo",
-     "Al entrar en Ubuntu o desbloquearlo: escribe la contraseña o aprueba en el móvil"),
+     "Al entrar o desbloquear: escribe la contraseña o aprueba en el móvil", False),
     ("sudo", "Comandos de administrador (sudo)",
-     "En la terminal, sudo espera unos segundos a tu móvil antes de pedir la contraseña"),
+     "En la terminal", True),
     ("polkit", "Ventanas de administrador",
-     "Instalar programas, cambiar ajustes del sistema…: igual que sudo"),
+     "Instalar programas, cambiar ajustes del sistema…", True),
+    ("ssh", "Acceso remoto (SSH)",
+     "Entradas por SSH con contraseña (servidores)", True),
 ]
-
+# Opciones de los sitios con tres modos, en el orden del desplegable.
+MODES = [("off", "Solo contraseña"), ("on", "Móvil o contraseña"), ("strict", "Contraseña y móvil")]
 
 def friendly_error(err: str) -> str:
     err = (err or "").strip()
@@ -234,9 +245,15 @@ class Window(Adw.ApplicationWindow):
             description="Elige en qué momentos puede aprobar el móvil en lugar de escribir la contraseña.")
         self.switch_busy = False
         self.site_switches = {}
-        for site, title, subtitle in SITES:
-            row = Adw.SwitchRow(title=title, subtitle=subtitle)
-            row.connect("notify::active", self.on_switch, site)
+        for site, title, subtitle, strict in SITES:
+            if strict:
+                row = Adw.ComboRow(title=title, subtitle=subtitle,
+                                   model=Gtk.StringList.new([label for _, label in MODES]))
+                row.connect("notify::selected", self.on_mode, site)
+            else:
+                row = Adw.SwitchRow(title=title, subtitle=subtitle)
+                row.connect("notify::active", self.on_switch, site)
+            row.set_visible(False)  # se muestra si el sitio existe en este sistema
             sites.add(row)
             self.site_switches[site] = row
         page.add(sites)
@@ -344,8 +361,52 @@ class Window(Adw.ApplicationWindow):
         state = dict(line.split(None, 1) for line in out.splitlines() if " " in line) if ok else {}
         self.switch_busy = True
         for site, row in self.site_switches.items():
-            row.set_active(state.get(site, "").strip() == "on")
+            mode = state.get(site, "").strip()
+            row.set_visible(site in state)
+            if isinstance(row, Adw.ComboRow):
+                row.set_selected(next((i for i, (m, _) in enumerate(MODES) if m == mode), 0))
+            else:
+                row.set_active(mode == "on")
         self.switch_busy = False
+
+    def on_mode(self, row, _pspec, site):
+        if self.switch_busy:
+            return
+        mode = MODES[row.get_selected()][0]
+        if mode != "strict":
+            return self.apply_site(row, site, mode)
+        dlg = Adw.AlertDialog(
+            heading="¿Exigir también el móvil?",
+            body=("Con «Contraseña y móvil», además de la contraseña habrá que aprobar en el móvil. "
+                  "Si pierdes el móvil, no hay red o el servicio falla, NO podrás usar ese acceso.\n\n"
+                  "Para recuperar el equipo quedan la pantalla de inicio y la consola de texto con tu "
+                  "contraseña, y el modo de recuperación del arranque (ver «docs/modo-estricto.md»)."))
+        dlg.add_response("cancel", "Cancelar")
+        dlg.add_response("ok", "Exigir el móvil")
+        dlg.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE)
+
+        def answered(_d, response):
+            if response == "ok":
+                self.apply_site(row, site, "strict")
+            else:
+                run([GDM, "status-all"], self.got_gdm)
+        dlg.connect("response", answered)
+        dlg.present(self)
+
+    def apply_site(self, row, site, mode):
+        row.set_sensitive(False)
+        title = row.get_title()
+        label = dict(MODES).get(mode, mode)
+
+        def done(ok, out, err):
+            row.set_sensitive(True)
+            if ok:
+                self.toast(f"{title}: {label}")
+            elif "126" not in err:  # 126 = autenticación cancelada
+                self.toast(friendly_error(err))
+            run([GDM, "status-all"], self.got_gdm)
+
+        run(["pkexec", GDM, mode, site], done)
 
     def on_switch(self, row, _pspec, site):
         if self.switch_busy:

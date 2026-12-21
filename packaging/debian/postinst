@@ -15,7 +15,7 @@ if [ "$1" = configure ]; then
     /usr/sbin/mobilelogin-firewall on || true
     # En una actualización se renuevan los sitios donde estaba activo el móvil.
     /usr/sbin/mobilelogin-gdm status-all 2>/dev/null | while read -r site state; do
-        [ "$state" = on ] && /usr/sbin/mobilelogin-gdm on "$site" >/dev/null 2>&1 || true
+        [ "$state" = on ] || [ "$state" = strict ] && /usr/sbin/mobilelogin-gdm "$state" "$site" >/dev/null 2>&1 || true
     done
 fi
 exit 0

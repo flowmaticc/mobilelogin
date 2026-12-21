@@ -89,6 +89,8 @@ object Hub {
         "request_denied", "denied" -> "Acceso rechazado"
         "request_expired" -> "Solicitud caducada"
         "request_no_device" -> "Solicitud sin móvil conectado"
+        "request_cancelled" -> "Solicitud resuelta sin el móvil (contraseña)"
+        "token_issued" -> "Pase de entrada emitido para GNOME"
         "device_paired" -> "Móvil vinculado"
         "pairing_started" -> "Código de vinculación creado"
         "pair_failed" -> "Vinculación rechazada"

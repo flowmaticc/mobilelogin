@@ -69,7 +69,9 @@ class HostActivity : Activity() {
                 text = label
                 setOnClickListener { confirm(action) }
                 buttons += this
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                // Separación propia: algunos fabricantes (Samsung con Android 10) dibujan los
+                // botones sin margen y quedan pegados.
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad / 2 })
         }
 
         col.addView(section("Actividad en este PC"))
