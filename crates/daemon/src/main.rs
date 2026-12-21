@@ -87,6 +87,8 @@ struct State {
     waiters: Mutex<HashMap<String, oneshot::Sender<Outcome>>>,
     /// Ayudantes conectados que reciben los tokens (para el gestor de credenciales de GNOME).
     token_watchers: Mutex<Vec<mpsc::UnboundedSender<CtlResponse>>>,
+    /// Redes de confianza (vacía: el móvil se acepta en cualquier red).
+    trusted_networks: Mutex<Vec<TrustedNetwork>>,
     /// Retos de acciones pedidas desde los móviles, por identificador (un solo uso).
     actions: Mutex<HashMap<String, ActionChallenge>>,
     next_conn: AtomicU64,
@@ -953,6 +955,39 @@ fn user_name(uid: u32) -> Option<String> {
     name.to_str().ok().map(str::to_string)
 }
 
+/// Red actual: MAC de la puerta de enlace por defecto (IPv4), leída de /proc (sin netlink,
+/// que el aislamiento del servicio no permite). None si no hay ruta o el router no está en
+/// la tabla ARP.
+fn current_network() -> Option<String> {
+    let route = std::fs::read_to_string("/proc/net/route").ok()?;
+    let (iface, gw) = route.lines().skip(1).find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        let flags = u32::from_str_radix(f.get(3)?, 16).ok()?;
+        // Destino 0.0.0.0 con puerta de enlace (RTF_GATEWAY = 0x2).
+        (f.get(1)? == &"00000000" && flags & 0x2 != 0).then(|| {
+            let g = u32::from_str_radix(f[2], 16).ok()?;
+            Some((f[0].to_string(), std::net::Ipv4Addr::from(g.to_le_bytes())))
+        })?
+    })?;
+    let arp = std::fs::read_to_string("/proc/net/arp").ok()?;
+    arp.lines().skip(1).find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        (f.len() >= 6 && f[0] == gw.to_string() && f[5] == iface && f[3] != "00:00:00:00:00:00")
+            .then(|| f[3].to_lowercase())
+    })
+}
+
+/// ¿Se acepta ahora al móvil? Sin redes de confianza, siempre.
+fn network_allowed(st: &State) -> bool {
+    let trusted = st.trusted_networks.lock_ok();
+    trusted.is_empty() || current_network().is_some_and(|n| trusted.iter().any(|t| t.id == n))
+}
+
+fn save_networks(st: &State, list: &[TrustedNetwork]) -> Result<()> {
+    let db = st.db.lock_ok();
+    db::meta_set(&db, "trusted_networks", &serde_json::to_string(list)?)
+}
+
 /// Máximo de conexiones simultáneas de móviles.
 const MAX_PHONE_CONNS: usize = 128;
 
@@ -1095,6 +1130,37 @@ async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
         (CtlRequest::Notify { .. } | CtlRequest::Redeem { .. } | CtlRequest::Cancel { .. } | CtlRequest::WatchTokens, Some(_)) => {
             denied()
         }
+        (CtlRequest::Networks, _) => Ok(CtlResponse::Networks {
+            current: current_network(),
+            trusted: st.trusted_networks.lock_ok().clone(),
+        }),
+        (CtlRequest::TrustNetwork { label }, None) => (|| {
+            let id = current_network().ok_or_else(|| anyhow!("no se reconoce la red actual (sin router o sin conexión)"))?;
+            let label: String = label.chars().filter(|c| !c.is_control()).take(64).collect();
+            let list = {
+                let mut t = st.trusted_networks.lock_ok();
+                if !t.iter().any(|n| n.id == id) {
+                    t.push(TrustedNetwork { id: id.clone(), label: label.clone(), added_at: now() });
+                }
+                t.clone()
+            };
+            save_networks(&st, &list)?;
+            db::audit(&st.db.lock_ok(), "network_trusted", None, None, None, &format!("{label} ({id})"))?;
+            Ok(CtlResponse::Networks { current: Some(id), trusted: list })
+        })(),
+        (CtlRequest::UntrustNetwork { id }, None) => (|| {
+            let list = {
+                let mut t = st.trusted_networks.lock_ok();
+                let before = t.len();
+                t.retain(|n| n.id != id);
+                ensure!(t.len() < before, "esa red no estaba en la lista");
+                t.clone()
+            };
+            save_networks(&st, &list)?;
+            db::audit(&st.db.lock_ok(), "network_untrusted", None, None, None, &id)?;
+            Ok(CtlResponse::Networks { current: current_network(), trusted: list })
+        })(),
+        (CtlRequest::TrustNetwork { .. } | CtlRequest::UntrustNetwork { .. }, Some(_)) => denied(),
         (CtlRequest::Info, _) => Ok(CtlResponse::Info {
             host_id: st.host_id.clone(),
             host_name: st.host_name.clone(),
@@ -1163,6 +1229,9 @@ async fn main() -> Result<()> {
     std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(sock_mode))?;
     let tcp = TcpListener::bind(args.listen).await.with_context(|| format!("no se pudo escuchar en {}", args.listen))?;
 
+    let trusted_networks: Vec<TrustedNetwork> = db::meta_get(&conn, "trusted_networks")?
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default();
     let st = Arc::new(State {
         db: Mutex::new(conn),
         host_id,
@@ -1178,6 +1247,7 @@ async fn main() -> Result<()> {
         waiters: Mutex::new(HashMap::new()),
         token_watchers: Mutex::new(Vec::new()),
         actions: Mutex::new(HashMap::new()),
+        trusted_networks: Mutex::new(trusted_networks),
         next_conn: AtomicU64::new(1),
         my_uid,
     });
@@ -1203,6 +1273,10 @@ async fn main() -> Result<()> {
         loop {
             match tcp.accept().await {
                 Ok((s, peer)) => {
+                    if !network_allowed(&st_tcp) {
+                        log_limited(&format!("móvil {peer}: el PC no está en una red de confianza; se descarta"));
+                        continue;
+                    }
                     let Ok(slot) = phone_slots.clone().try_acquire_owned() else {
                         log_limited(&format!("demasiadas conexiones de móviles; se descarta {peer}"));
                         continue; // se cierra al soltarla

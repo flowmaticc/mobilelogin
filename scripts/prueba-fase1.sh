@@ -74,6 +74,24 @@ sim action logout --twice > "$T/acc3.log" 2>&1 \
 grep -q "ACEPTADA" "$T/acc3.log" && bien "  (la primera sí se aceptó)" || mal "la primera firma de cierre de sesión no se aceptó"
 sim activity | grep -q "action_lock" && bien "la actividad del móvil muestra la acción" || mal "la actividad no muestra la acción"
 
+titulo "8c. Redes de confianza"
+if ctl networks | grep -q "Red actual: desconocida"; then
+  bien "(sin puerta de enlace en este equipo: se omite)"
+else
+  ctl trust-network --label "Red de pruebas" >/dev/null && bien "red actual añadida a las de confianza" || mal "no se pudo añadir la red"
+  sim activity >/dev/null 2>&1 && bien "en una red de confianza, el móvil se atiende" || mal "rechazado en una red de confianza"
+  if command -v sqlite3 >/dev/null; then
+    # Otra red: se sustituye la lista por un router que no es el actual y se reinicia el servicio.
+    kill %1 2>/dev/null; wait %1 2>/dev/null
+    sqlite3 "$DB" "UPDATE meta SET value='[{\"id\":\"02:00:00:00:00:01\",\"label\":\"otra\",\"added_at\":0}]' WHERE key='trusted_networks'"
+    "$B/mobilelogind" --db "$DB" --socket "$SOCK" --listen "127.0.0.1:$PORT" --host-name vm-pruebas --allow-unattested --simulate-actions 2>>"$T/daemon.log" &
+    for _ in $(seq 50); do [[ -S "$SOCK" ]] && break; sleep 0.1; done; sleep 0.3
+    sim activity >/dev/null 2>&1 && mal "¡se atendió al móvil fuera de las redes de confianza!" || bien "fuera de las redes de confianza, el móvil no se atiende"
+    ctl untrust-network 02:00:00:00:00:01 >/dev/null
+    sim activity >/dev/null 2>&1 && bien "sin redes de confianza, vuelve a atenderse en cualquier red" || mal "no se atiende tras quitar las redes"
+  fi
+fi
+
 titulo "9. Revocación"
 DEV="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["device_id"])' "$ST")"
 sim listen --auto approve > "$T/sim6.log" 2>&1 & S=$!

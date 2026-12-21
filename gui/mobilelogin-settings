@@ -258,6 +258,21 @@ class Window(Adw.ApplicationWindow):
             self.site_switches[site] = row
         page.add(sites)
 
+        # --- Redes de confianza
+        self.net_group = Adw.PreferencesGroup(
+            title="Redes de confianza",
+            description=("Si añades alguna, el PC solo atenderá al móvil cuando esté en una de ellas "
+                         "(por ejemplo, la Wi-Fi de casa) y no en otras redes, como la de una cafetería. "
+                         "Sin ninguna, lo atiende en cualquier red local."))
+        self.net_current = Adw.ActionRow(title="Red actual", subtitle="Comprobando…")
+        self.net_current.add_prefix(Gtk.Image(icon_name="network-wireless-symbolic"))
+        self.net_trust_btn = Gtk.Button(label="Confiar en esta red", valign=Gtk.Align.CENTER)
+        self.net_trust_btn.connect("clicked", self.on_trust_network)
+        self.net_current.add_suffix(self.net_trust_btn)
+        self.net_group.add(self.net_current)
+        self.net_rows = []
+        page.add(self.net_group)
+
         # --- Versión y actualizaciones
         upd = Adw.PreferencesGroup(title="Actualizaciones")
         self.version_row = Adw.ActionRow(
@@ -330,11 +345,71 @@ class Window(Adw.ApplicationWindow):
                 self.integrity_row.set_subtitle("No se pudo comprobar")
         run(["dpkg", "--verify", "mobilelogin"], done)
 
+    @staticmethod
+    def network_name():
+        """Nombre de la Wi-Fi actual (NetworkManager), o un nombre genérico."""
+        try:
+            import subprocess
+            out = subprocess.run(["nmcli", "-t", "-f", "active,ssid", "dev", "wifi"],
+                                 capture_output=True, text=True, timeout=3).stdout
+            for line in out.splitlines():
+                if line.startswith("yes:") and line[4:]:
+                    return line[4:]
+        except (OSError, Exception):
+            pass
+        return "Red por cable"
+
+    def got_networks(self, ok, out, _err):
+        for r in self.net_rows:
+            self.net_group.remove(r)
+        self.net_rows = []
+        if not ok:
+            self.net_current.set_subtitle("No se pudo consultar")
+            return
+        d = json.loads(out)
+        cur, trusted = d.get("current"), d.get("trusted", [])
+        known = any(t["id"] == cur for t in trusted)
+        if not cur:
+            self.net_current.set_subtitle("No se reconoce la red (¿sin conexión?)")
+        elif not trusted:
+            self.net_current.set_subtitle("Se atiende al móvil en cualquier red")
+        else:
+            self.net_current.set_subtitle("De confianza: se atiende al móvil" if known
+                                          else "No es de confianza: aquí NO se atiende al móvil")
+        self.net_trust_btn.set_visible(bool(cur) and not known)
+        for t in trusted:
+            row = Adw.ActionRow(title=GLib.markup_escape_text(t["label"]),
+                                subtitle=f"Router {t['id']} · añadida {ago(t['added_at'])}")
+            btn = Gtk.Button(label="Quitar", valign=Gtk.Align.CENTER, css_classes=["flat"])
+            btn.connect("clicked", self.on_untrust_network, t["id"])
+            row.add_suffix(btn)
+            self.net_group.add(row)
+            self.net_rows.append(row)
+
+    def on_trust_network(self, _btn):
+        def done(ok, _out, err):
+            if ok:
+                self.toast("Red añadida a las de confianza")
+            elif "126" not in err:
+                self.toast(friendly_error(err))
+            run([CTL, "networks", "--json"], self.got_networks)
+        run(["pkexec", CTL, "trust-network", "--label", self.network_name()], done)
+
+    def on_untrust_network(self, _btn, net_id):
+        def done(ok, _out, err):
+            if ok:
+                self.toast("Red quitada")
+            elif "126" not in err:
+                self.toast(friendly_error(err))
+            run([CTL, "networks", "--json"], self.got_networks)
+        run(["pkexec", CTL, "untrust-network", net_id], done)
+
     def reload(self):
         run(["systemctl", "is-active", "mobilelogind"], self.got_service)
         run([GDM, "status-all"], self.got_gdm)
         run([CTL, "devices", "--json"], self.got_devices)
         run([CTL, "audit", "--json", "--limit", "60"], self.got_audit)
+        run([CTL, "networks", "--json"], self.got_networks)
 
     # ------------------------------------------------------------ estado
 
