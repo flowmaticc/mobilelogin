@@ -30,8 +30,10 @@ Descarga el último paquete `.deb`, comprueba la **firma** de MobileLogin y su s
 
 ```bash
 cd "$(mktemp -d)"
+TAG="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/flowmaticc/mobilelogin/releases/latest)"; TAG="${TAG##*/}"
+echo "Última versión: $TAG"
 for f in install.sh SHA256SUMS SHA256SUMS.sig; do
-  curl -fsSLO "https://github.com/flowmaticc/mobilelogin/releases/latest/download/$f"
+  curl -fsSLO "https://github.com/flowmaticc/mobilelogin/releases/download/$TAG/$f"
 done
 printf '%s\n' '-----BEGIN PUBLIC KEY-----' \
   'MCowBQYDK2VwAyEAwpah3TvKZH2mhznglnRvIsAauF08P0ieOaEwmegzJ0Y=' \

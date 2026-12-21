@@ -14,7 +14,13 @@
 set -euo pipefail
 
 REPO="${MOBILELOGIN_REPO:-flowmaticc/mobilelogin}"
-BASE="https://github.com/$REPO/releases/latest/download"
+# Se averigua primero cuál es la última versión y todo se descarga de ESA versión: GitHub
+# resuelve «latest/download/FICHERO» por separado para cada fichero (con caché), y justo
+# después de publicar podría mezclar ficheros de dos versiones.
+TAG="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")"
+TAG="${TAG##*/}"
+[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { printf 'Error: no se pudo averiguar la última versión\n' >&2; exit 1; }
+BASE="https://github.com/$REPO/releases/download/$TAG"
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 die() { printf '\n\033[31mError:\033[0m %s\n' "$*" >&2; exit 1; }
