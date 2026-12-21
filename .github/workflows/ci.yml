@@ -67,3 +67,10 @@ jobs:
       - name: Compilar
         working-directory: android
         run: ./gradlew --no-daemon assembleDebug
+      # APK de depuración (firmada con una clave de pruebas desechable del propio CI) para
+      # probar los cambios en un móvil de pruebas. No es la app oficial.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: apk-depuracion
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 7
