@@ -51,6 +51,10 @@ struct Args {
     /// SOLO PRUEBAS: acepta móviles sin atestación de hardware (el simulador).
     #[arg(long)]
     allow_unattested: bool,
+    /// SOLO PRUEBAS: las acciones pedidas desde el móvil (bloquear, cerrar sesión, reiniciar,
+    /// apagar) se comprueban y se registran, pero no se ejecutan.
+    #[arg(long)]
+    simulate_actions: bool,
     /// Carpeta con la APK que acompaña al paquete (MobileLogin.apk y apk.json).
     #[arg(long, default_value = "/usr/share/mobilelogin")]
     apk_dir: PathBuf,
@@ -69,6 +73,7 @@ struct State {
     listen: SocketAddr,
     advertise: Option<String>,
     allow_unattested: bool,
+    simulate_actions: bool,
     /// APK incluida en el paquete del PC, si la hay.
     apk: Option<(ApkInfo, PathBuf)>,
     tls_pin: String,
@@ -78,6 +83,8 @@ struct State {
     waiters: Mutex<HashMap<String, oneshot::Sender<Outcome>>>,
     /// Ayudantes conectados que reciben los tokens (para el gestor de credenciales de GNOME).
     token_watchers: Mutex<Vec<mpsc::UnboundedSender<CtlResponse>>>,
+    /// Retos de acciones pedidas desde los móviles, por identificador (un solo uso).
+    actions: Mutex<HashMap<String, ActionChallenge>>,
     next_conn: AtomicU64,
     my_uid: u32,
 }
@@ -174,13 +181,14 @@ fn pair_device(
             .and_then(|h| hex::decode(h).ok())
             .into_iter()
             .collect();
+        let summary = attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?, &signers)?;
         // Sin la huella de la firma oficial cualquier app con el mismo nombre podría
         // vincularse: solo se permite en modo de pruebas.
         ensure!(
             !signers.is_empty() || st.allow_unattested,
             "este PC no sabe cuál es la firma oficial de la app (falta apk.json); no se vincula"
         );
-        attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?, &signers)?
+        summary
     };
 
     let db = st.db.lock_ok();
@@ -507,7 +515,12 @@ where
                 return Ok(());
             }
         },
-        FromPhone::Decision { .. } | FromPhone::Ping | FromPhone::GetUpdate => {
+        FromPhone::Decision { .. }
+        | FromPhone::Ping
+        | FromPhone::GetUpdate
+        | FromPhone::ActionRequest { .. }
+        | FromPhone::ActionConfirm { .. }
+        | FromPhone::GetActivity => {
             send_json(&mut fr, &ToPhone::Error { message: "primero hay que iniciar sesión".into() }).await?;
             return Ok(());
         }
@@ -554,6 +567,40 @@ where
                             db::audit(&db, "update_sent", None, Some(&device_id), None, "")?;
                         }
                         send_update(&st, &mut fr).await?
+                    }
+                    Some(FromPhone::ActionRequest { action }) => {
+                        let reply = action_request(&st, &device_id, action)
+                            .unwrap_or_else(|e| ToPhone::ActionResult { action_id: String::new(), ok: false, message: format!("{e:#}") });
+                        send_json(&mut fr, &reply).await?
+                    }
+                    Some(FromPhone::ActionConfirm { action_id, signature }) => {
+                        match action_confirm(&st, &device_id, &action_id, &signature) {
+                            Ok(ch) => {
+                                let done = ToPhone::ActionResult { action_id, ok: true, message: action_done(ch.action).into() };
+                                send_json(&mut fr, &done).await?;
+                                if ch.action == PcAction::Unpair {
+                                    // Sin canal de vuelta: el bucle termina y la conexión se cierra.
+                                    let _ = revoke(&st, &device_id);
+                                    break;
+                                }
+                                if st.simulate_actions {
+                                    log_limited(&format!("acción {} (simulada, no se ejecuta)", ch.action.as_str()));
+                                } else {
+                                    run_action(ch.action, ch.user);
+                                }
+                            }
+                            Err(e) => {
+                                let r = ToPhone::ActionResult { action_id, ok: false, message: format!("{e:#}") };
+                                send_json(&mut fr, &r).await?
+                            }
+                        }
+                    }
+                    Some(FromPhone::GetActivity) => {
+                        let entries = {
+                            let db = st.db.lock_ok();
+                            db::list_audit_for(&db, &user_of(&db, &device_id)?, &device_id, 100)?
+                        };
+                        send_json(&mut fr, &ToPhone::Activity { entries }).await?
                     }
                     Some(_) => send_json(&mut fr, &ToPhone::Error { message: "mensaje inesperado".into() }).await?,
                 },
@@ -610,6 +657,124 @@ fn pair_start(st: &State, user: &str, addr: Option<String>) -> Result<CtlRespons
         },
         expires_in: PAIRING_TTL,
     })
+}
+
+/// Usuario al que pertenece un móvil.
+fn user_of(db: &rusqlite::Connection, device_id: &str) -> Result<String> {
+    Ok(db::get_device(db, device_id)?.ok_or_else(|| anyhow!("dispositivo desconocido"))?.user)
+}
+
+/// ¿El usuario es administrador (grupos sudo, admin o wheel)?
+fn is_admin(user: &str) -> bool {
+    std::process::Command::new("id")
+        .args(["-nG", "--", user])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().any(|g| ["sudo", "admin", "wheel"].contains(&g)))
+        .unwrap_or(false)
+}
+
+/// Tiempo para poner la huella tras pedir una acción.
+const ACTION_TTL: i64 = 60;
+
+/// El móvil pide una acción: se crea un reto de un solo uso ligado a este móvil.
+fn action_request(st: &State, device_id: &str, action: PcAction) -> Result<ToPhone> {
+    let user = {
+        let db = st.db.lock_ok();
+        let d = db::get_device(&db, device_id)?.ok_or_else(|| anyhow!("dispositivo desconocido"))?;
+        ensure!(!d.revoked, "dispositivo revocado");
+        d.user
+    };
+    if action.needs_admin() {
+        ensure!(is_admin(&user), "{user} no es administrador de este equipo: no puede reiniciarlo ni apagarlo");
+    }
+    let t = now();
+    let ch = ActionChallenge {
+        action_id: random_hex(16),
+        action,
+        nonce: random_b64(32),
+        host_id: st.host_id.clone(),
+        device_id: device_id.to_string(),
+        user,
+        expires_at: t + ACTION_TTL,
+    };
+    {
+        let mut a = st.actions.lock_ok();
+        a.retain(|_, c| c.expires_at >= t);
+        // Como mucho unas pocas pendientes por móvil: no hace falta más y evita acumularlas.
+        ensure!(a.values().filter(|c| c.device_id == device_id).count() < 4, "demasiadas acciones pendientes");
+        a.insert(ch.action_id.clone(), ch.clone());
+    }
+    let db = st.db.lock_ok();
+    db::audit(&db, "action_requested", Some(&ch.user), Some(device_id), None, action.as_str())?;
+    Ok(ToPhone::ActionChallenge { challenge: ch })
+}
+
+/// Firma de un reto de acción: solo vale la clave de autorización (huella) del mismo móvil.
+fn action_confirm(st: &State, device_id: &str, action_id: &str, signature: &str) -> Result<ActionChallenge> {
+    // Se retira antes de comprobar nada: un reto nunca se puede usar dos veces.
+    let ch = st.actions.lock_ok().remove(action_id).ok_or_else(|| anyhow!("acción desconocida, ya usada o caducada"))?;
+    let db = st.db.lock_ok();
+    let r = (|| -> Result<()> {
+        ensure!(ch.device_id == device_id, "la acción es de otro móvil");
+        ensure!(now() <= ch.expires_at, "la acción ha caducado");
+        let d = db::get_device(&db, device_id)?.ok_or_else(|| anyhow!("dispositivo desconocido"))?;
+        ensure!(!d.revoked, "dispositivo revocado");
+        ensure!(d.user == ch.user, "el móvil ya no es de {}", ch.user);
+        verify(&d.auth_pubkey, &ch.signed_message(), signature).context("firma no válida")?;
+        Ok(())
+    })();
+    match &r {
+        Ok(()) => db::audit(&db, &format!("action_{}", ch.action.as_str()), Some(&ch.user), Some(device_id), None, "")?,
+        Err(e) => db::audit(&db, "action_rejected", Some(&ch.user), Some(device_id), None, &format!("{}: {e:#}", ch.action.as_str()))?,
+    }
+    r.map(|()| ch)
+}
+
+fn action_done(a: PcAction) -> &'static str {
+    match a {
+        PcAction::Lock => "Pantalla bloqueada",
+        PcAction::Logout => "Sesión cerrada",
+        PcAction::Reboot => "Reiniciando el equipo",
+        PcAction::Poweroff => "Apagando el equipo",
+        PcAction::Unpair => "Móvil quitado de este PC",
+    }
+}
+
+/// Ejecuta una acción ya autorizada (firma comprobada).
+fn run_action(action: PcAction, user: String) {
+    std::thread::spawn(move || {
+        let run = |args: &[&str]| {
+            let r = std::process::Command::new(args[0]).args(&args[1..]).status();
+            if !matches!(r, Ok(s) if s.success()) {
+                log_limited(&format!("acción {}: falló {:?}", action.as_str(), args));
+            }
+        };
+        match action {
+            PcAction::Lock | PcAction::Logout => {
+                if action == PcAction::Logout {
+                    return run(&["loginctl", "terminate-user", "--", &user]);
+                }
+                // Bloquea solo las sesiones de ese usuario.
+                let out = std::process::Command::new("loginctl").args(["list-sessions", "--no-legend"]).output();
+                if let Ok(o) = out {
+                    for line in String::from_utf8_lossy(&o.stdout).lines() {
+                        let f: Vec<&str> = line.split_whitespace().collect();
+                        if f.len() >= 3 && f[2] == user {
+                            run(&["loginctl", "lock-session", f[0]]);
+                        }
+                    }
+                }
+            }
+            PcAction::Reboot | PcAction::Poweroff => {
+                // Un momento para que la respuesta llegue al móvil antes de apagar la red.
+                std::thread::sleep(Duration::from_secs(2));
+                run(&["systemctl", if action == PcAction::Reboot { "reboot" } else { "poweroff" }]);
+            }
+            PcAction::Unpair => {}
+        }
+    });
 }
 
 fn revoke(st: &State, device_id: &str) -> Result<CtlResponse> {
@@ -867,6 +1032,10 @@ async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
                 if let Some(u) = who {
                     devices.retain(|d| d.user == u);
                 }
+                let phones = st.phones.lock_ok();
+                for d in &mut devices {
+                    d.connected = phones.contains_key(&d.id);
+                }
                 CtlResponse::Devices { devices }
             })
         }
@@ -926,11 +1095,13 @@ async fn main() -> Result<()> {
         listen: args.listen,
         advertise: args.advertise.clone(),
         allow_unattested: args.allow_unattested,
+        simulate_actions: args.simulate_actions,
         apk: load_apk(&args.apk_dir),
         tls_pin,
         phones: Mutex::new(HashMap::new()),
         waiters: Mutex::new(HashMap::new()),
         token_watchers: Mutex::new(Vec::new()),
+        actions: Mutex::new(HashMap::new()),
         next_conn: AtomicU64::new(1),
         my_uid,
     });

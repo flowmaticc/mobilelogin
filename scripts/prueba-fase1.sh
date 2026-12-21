@@ -18,7 +18,7 @@ bien() { echo "  ✔ $*"; }
 mal() { echo "  ✘ $*"; FALLOS=$((FALLOS + 1)); }
 titulo() { echo; echo "== $*"; }
 
-"$B/mobilelogind" --db "$DB" --socket "$SOCK" --listen "127.0.0.1:$PORT" --host-name vm-pruebas --allow-unattested 2>"$T/daemon.log" &
+"$B/mobilelogind" --db "$DB" --socket "$SOCK" --listen "127.0.0.1:$PORT" --host-name vm-pruebas --allow-unattested --simulate-actions 2>"$T/daemon.log" &
 for _ in $(seq 50); do [[ -S "$SOCK" ]] && break; sleep 0.1; done
 
 titulo "1. Emparejamiento"
@@ -64,6 +64,15 @@ sim listen --auto approve --once > "$T/sim5.log" 2>&1 & S=$!
 sleep 0.5
 ctl test --user root --timeout 3 && mal "aprobó acceso a root" || bien "no hay móvil para root: denegado"
 kill $S 2>/dev/null; wait $S 2>/dev/null
+
+titulo "8b. Acciones desde el móvil (con huella)"
+sim action lock > "$T/acc1.log" 2>&1 && bien "bloquear pantalla: aceptada con la clave de la huella" || mal "bloquear: $(cat "$T/acc1.log")"
+sim action lock --conn-key > "$T/acc2.log" 2>&1 \
+  && mal "¡una acción firmada sin huella fue aceptada!" || bien "firmada con la clave sin huella: rechazada"
+sim action logout --twice > "$T/acc3.log" 2>&1 \
+  && mal "¡la misma firma se aceptó dos veces!" || bien "la misma firma no sirve dos veces"
+grep -q "ACEPTADA" "$T/acc3.log" && bien "  (la primera sí se aceptó)" || mal "la primera firma de cierre de sesión no se aceptó"
+sim activity | grep -q "action_lock" && bien "la actividad del móvil muestra la acción" || mal "la actividad no muestra la acción"
 
 titulo "9. Revocación"
 DEV="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["device_id"])' "$ST")"
