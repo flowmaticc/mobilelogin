@@ -51,6 +51,9 @@ struct Args {
     /// SOLO PRUEBAS: acepta móviles sin atestación de hardware (el simulador).
     #[arg(long)]
     allow_unattested: bool,
+    /// No consultar la lista de revocación de Google al vincular (equipos sin Internet).
+    #[arg(long)]
+    no_revocation_check: bool,
     /// SOLO PRUEBAS: las acciones pedidas desde el móvil (bloquear, cerrar sesión, reiniciar,
     /// apagar) se comprueban y se registran, pero no se ejecutan.
     #[arg(long)]
@@ -74,6 +77,7 @@ struct State {
     advertise: Option<String>,
     allow_unattested: bool,
     simulate_actions: bool,
+    no_revocation_check: bool,
     /// APK incluida en el paquete del PC, si la hay.
     apk: Option<(ApkInfo, PathBuf)>,
     tls_pin: String,
@@ -178,7 +182,10 @@ fn pair_device(
             st.apk.as_ref().and_then(|(i, _)| i.signer_sha256.as_deref()),
             st.allow_unattested,
         )?;
-        attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?, &signers)?
+        let summary = attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?, &signers)?;
+        let mut serials = attest::chain_serials(auth_chain.map(|v| v.as_slice()).unwrap_or(&[]))?;
+        serials.extend(attest::chain_serials(conn_chain.map(|v| v.as_slice()).unwrap_or(&[]))?);
+        format!("{summary}{}", check_revocation(st, &serials)?)
     };
 
     let db = st.db.lock_ok();
@@ -188,6 +195,52 @@ fn pair_device(
     db::insert_device(&db, &id, name, &user, auth_pub, conn_pub, &att)?;
     db::audit(&db, "device_paired", Some(&user), Some(&id), None, &format!("{name}; atestación: {att}"))?;
     Ok((id, user))
+}
+
+/// Lista de estado de atestación de Google (certificados revocados).
+const REVOCATION_URL: &str = "https://android.googleapis.com/attestation/status";
+/// Sin Internet, una lista guardada sirve como mucho este tiempo.
+const REVOCATION_MAX_AGE: i64 = 7 * 86_400;
+
+/// Comprueba la revocación de los certificados de atestación al vincular. Sin Internet no
+/// bloquea: usa la última lista guardada (hasta 7 días) o, si no hay, vincula igualmente y lo
+/// anota. Nada de esto interviene en el inicio de sesión ni en la contraseña.
+/// Devuelve el texto que se añade al resumen de la atestación.
+fn check_revocation(st: &State, serials: &[String]) -> Result<String> {
+    if st.no_revocation_check {
+        return Ok("; revocación no comprobada (desactivada)".into());
+    }
+    let fresh = std::process::Command::new("curl")
+        .args(["-fsS", "--max-time", "5", "--max-filesize", "10000000", "--proto", "=https", REVOCATION_URL])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .filter(|j| attest::revoked(j, &[]).is_ok());
+    let db = st.db.lock_ok();
+    let (list, when) = match fresh {
+        Some(j) => {
+            db::meta_set(&db, "revocation_list", &j)?;
+            db::meta_set(&db, "revocation_ts", &now().to_string())?;
+            (Some(j), now())
+        }
+        None => {
+            let ts = db::meta_get(&db, "revocation_ts")?.and_then(|t| t.parse::<i64>().ok()).unwrap_or(0);
+            let list = db::meta_get(&db, "revocation_list")?.filter(|_| now() - ts <= REVOCATION_MAX_AGE);
+            (list, ts)
+        }
+    };
+    drop(db);
+    match list {
+        Some(j) => {
+            if let Some(why) = attest::revoked(&j, serials)? {
+                bail!("Google ha revocado la atestación de este móvil ({why}); no se vincula");
+            }
+            let days = (now() - when) / 86_400;
+            Ok(if days == 0 { "; revocación comprobada".into() } else { format!("; revocación comprobada (lista de hace {days} días)") })
+        }
+        None => Ok("; revocación no comprobada (sin Internet)".into()),
+    }
 }
 
 /// Lee la APK que trae el paquete y comprueba que su SHA-256 coincide con apk.json.
@@ -1118,6 +1171,7 @@ async fn main() -> Result<()> {
         advertise: args.advertise.clone(),
         allow_unattested: args.allow_unattested,
         simulate_actions: args.simulate_actions,
+        no_revocation_check: args.no_revocation_check,
         apk: load_apk(&args.apk_dir),
         tls_pin,
         phones: Mutex::new(HashMap::new()),

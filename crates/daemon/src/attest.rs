@@ -356,6 +356,38 @@ fn check_key_description(ext_value: &[u8], challenge: &[u8], biometric: bool, si
     Ok(level)
 }
 
+/// Números de serie de los certificados de una cadena, en hexadecimal en minúsculas y sin
+/// ceros a la izquierda (como los usa la lista de estado de Google).
+pub fn chain_serials(chain: &[String]) -> Result<Vec<String>> {
+    chain
+        .iter()
+        .map(|c| {
+            let der = B64.decode(c).map_err(|_| anyhow!("certificado mal codificado"))?;
+            let (_, cert) = parse_x509_certificate(&der).map_err(|_| anyhow!("certificado no válido"))?;
+            let h = hex::encode(cert.raw_serial());
+            Ok(h.trim_start_matches('0').to_string())
+        })
+        .collect()
+}
+
+/// ¿La lista de estado de atestación de Google (https://android.googleapis.com/attestation/status,
+/// formato {"entries": {"serie": {"status": "REVOKED", "reason": ...}}}) marca algún certificado?
+/// Devuelve la descripción del primero que encuentre.
+pub fn revoked(status_json: &str, serials: &[String]) -> Result<Option<String>> {
+    let v: serde_json::Value = serde_json::from_str(status_json).context("lista de revocación no válida")?;
+    let entries = v.get("entries").and_then(|e| e.as_object()).ok_or_else(|| anyhow!("lista de revocación sin entradas"))?;
+    for s in serials {
+        // La lista usa hexadecimal en minúsculas; por si acaso, también con un cero delante.
+        let hit = entries.get(s).or_else(|| entries.get(&format!("0{s}")));
+        if let Some(e) = hit {
+            let status = e.get("status").and_then(|x| x.as_str()).unwrap_or("REVOKED");
+            let reason = e.get("reason").and_then(|x| x.as_str()).unwrap_or("sin motivo");
+            return Ok(Some(format!("certificado {s}: {status} ({reason})")));
+        }
+    }
+    Ok(None)
+}
+
 /// Huellas SHA-256 del certificado de firma de la app oficial, de `apk.json`.
 ///
 /// Sin huella (o con una mal escrita), cualquier app con el mismo nombre de paquete podría
@@ -853,5 +885,22 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 15, "solo se comprobaron {checked} cadenas reales");
+    }
+
+    #[test]
+    fn lista_de_revocacion() {
+        let json = r#"{"entries": {"2c8cdddfd5e03bfc": {"status": "REVOKED", "reason": "KEY_COMPROMISE"}}}"#;
+        assert!(revoked(json, &["2c8cdddfd5e03bfc".into()]).unwrap().unwrap().contains("KEY_COMPROMISE"));
+        assert!(revoked(json, &["ab".into(), "cd".into()]).unwrap().is_none());
+        assert!(revoked("{}", &[]).is_err(), "sin entradas no es una lista válida");
+        assert!(revoked("no es json", &[]).is_err());
+        // Los números de serie de una cadena real se extraen sin ceros a la izquierda.
+        let (_, ders) = real_chains().into_iter().find(|(n, _)| n.starts_with("frankel")).unwrap();
+        let b64: Vec<String> = ders.iter().map(|d| B64.encode(d)).collect();
+        let serials = chain_serials(&b64).unwrap();
+        assert_eq!(serials.len(), ders.len());
+        assert!(serials.iter().all(|s| !s.starts_with('0') && s.chars().all(|c| c.is_ascii_hexdigit())));
+        let json = format!(r#"{{"entries": {{"{}": {{"status": "REVOKED", "reason": "SOFTWARE_FLAW"}}}}}}"#, serials[1]);
+        assert!(revoked(&json, &serials).unwrap().is_some(), "un intermedio revocado se detecta");
     }
 }
