@@ -190,7 +190,7 @@ class LinkService : Service() {
                     val r = l.read() ?: error("el PC cerró la conexión")
                     if (r.getString("type") != "logged_in") {
                         Hub.note("${p.hostName} rechazó este móvil: ${r.optString("message")}", p.hostId)
-                        status("Este PC ya no acepta este móvil. Quítalo y vuelve a vincularlo.")
+                        status("$REJECTED_PREFIX. Quítalo y vuelve a vincularlo.")
                         running = false
                         break
                     }
@@ -327,6 +327,9 @@ class LinkService : Service() {
     }
 
     companion object {
+        /** Estado de un PC que ya no acepta este móvil (por ejemplo, porque lo quitó). */
+        const val REJECTED_PREFIX = "Este PC ya no acepta este móvil"
+
         private const val VPN_HINT =
             "Una VPN del móvil impide llegar al PC. Añade MobileLogin como excepción en esa app de VPN."
 

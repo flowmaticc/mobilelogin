@@ -569,8 +569,15 @@ where
                                 let done = ToPhone::ActionResult { action_id, ok: true, message: action_done(ch.action).into() };
                                 send_json(&mut fr, &done).await?;
                                 if ch.action == PcAction::Unpair {
-                                    // Sin canal de vuelta: el bucle termina y la conexión se cierra.
                                     let _ = revoke(&st, &device_id);
+                                    // Cierre ordenado: avisa del fin (TLS close_notify) y lee lo que el
+                                    // móvil ya hubiera enviado. Cerrar de golpe con datos sin leer hace
+                                    // que Linux corte con un reset y el móvil puede perder la respuesta.
+                                    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+                                        let _ = SinkExt::<String>::close(&mut fr).await;
+                                        while let Some(Ok(_)) = fr.next().await {}
+                                    })
+                                    .await;
                                     break;
                                 }
                                 if st.simulate_actions {
@@ -665,6 +672,29 @@ fn is_admin(user: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Sesiones de `user` según logind; con `graphical`, solo las que tienen pantalla (X11 o
+/// Wayland), que son las únicas que se pueden bloquear.
+fn user_sessions(user: &str, graphical: bool) -> Vec<String> {
+    let Ok(o) = std::process::Command::new("loginctl").args(["list-sessions", "--no-legend"]).output() else {
+        return vec![];
+    };
+    String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (f.len() >= 3 && f[2] == user).then(|| f[0].to_string())
+        })
+        .filter(|id| {
+            !graphical
+                || std::process::Command::new("loginctl")
+                    .args(["show-session", id, "-p", "Type", "--value"])
+                    .output()
+                    .map(|o| matches!(String::from_utf8_lossy(&o.stdout).trim(), "x11" | "wayland" | "mir"))
+                    .unwrap_or(false)
+        })
+        .collect()
+}
+
 /// Tiempo para poner la huella tras pedir una acción.
 const ACTION_TTL: i64 = 60;
 
@@ -678,6 +708,14 @@ fn action_request(st: &State, device_id: &str, action: PcAction) -> Result<ToPho
     };
     if action.needs_admin() {
         ensure!(is_admin(&user), "{user} no es administrador de este equipo: no puede reiniciarlo ni apagarlo");
+    }
+    // Se comprueba antes de pedir la huella: así el móvil dice la verdad sobre lo que pasará.
+    if !st.simulate_actions {
+        match action {
+            PcAction::Lock => ensure!(!user_sessions(&user, true).is_empty(), "{user} no tiene ninguna sesión abierta en pantalla que bloquear"),
+            PcAction::Logout => ensure!(!user_sessions(&user, false).is_empty(), "{user} no tiene ninguna sesión abierta"),
+            _ => {}
+        }
     }
     let t = now();
     let ch = ActionChallenge {
@@ -746,15 +784,9 @@ fn run_action(action: PcAction, user: String) {
                 if action == PcAction::Logout {
                     return run(&["loginctl", "terminate-user", "--", &user]);
                 }
-                // Bloquea solo las sesiones de ese usuario.
-                let out = std::process::Command::new("loginctl").args(["list-sessions", "--no-legend"]).output();
-                if let Ok(o) = out {
-                    for line in String::from_utf8_lossy(&o.stdout).lines() {
-                        let f: Vec<&str> = line.split_whitespace().collect();
-                        if f.len() >= 3 && f[2] == user {
-                            run(&["loginctl", "lock-session", f[0]]);
-                        }
-                    }
+                // Bloquea solo las sesiones con pantalla de ese usuario.
+                for id in user_sessions(&user, true) {
+                    run(&["loginctl", "lock-session", &id]);
                 }
             }
             PcAction::Reboot | PcAction::Poweroff => {

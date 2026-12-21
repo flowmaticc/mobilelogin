@@ -136,6 +136,13 @@ class HostActivity : Activity() {
 
     private fun render() {
         val p = pairing() ?: return finish()
+        // «Quitar» firmado y enviado, pero la respuesta se perdió al cerrarse la conexión: si el
+        // PC ya rechaza este móvil, es que lo quitó. Se completa también aquí.
+        if (pendingAction == "unpair" && pendingId != null && !connected() &&
+            Hub.statuses[hostId]?.startsWith(LinkService.REJECTED_PREFIX) == true
+        ) {
+            return removeLocal("Quitado de «${p.hostName}» (también en el PC)")
+        }
         val on = connected()
         status.text = "${if (on) "●" else "○"}  Usuario ${p.user} · ${Hub.statuses[hostId] ?: "Esperando"}"
         status.setTextColor(if (on) 0xFF2E7D32.toInt() else 0xFFC62828.toInt())
