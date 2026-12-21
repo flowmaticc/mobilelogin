@@ -100,7 +100,11 @@ class LinkService : Service() {
         val total = synchronized(workers) { workers.size }
         if (total == 0) return
         val connected = Hub.links.size
-        val text = if (total == 1) {
+        // El aviso de la VPN es lo único que el usuario puede arreglar: se muestra siempre en
+        // la notificación, aunque haya varios PC (si no, solo se vería «0 de N equipos»).
+        val text = if (connected < total && Hub.statuses.values.any { it == VPN_HINT }) {
+            VPN_HINT
+        } else if (total == 1) {
             Store.all(this).firstOrNull()?.let { "${it.hostName}: ${Hub.statuses[it.hostId] ?: "conectando…"}" } ?: "Conectando…"
         } else {
             "Conectado a $connected de $total equipos"
