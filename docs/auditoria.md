@@ -1,4 +1,4 @@
-# Auditoría de seguridad y estabilidad — v0.4.0
+# Auditoría de seguridad y estabilidad — v0.3.1
 
 Revisión interna, no una auditoría externa independiente. Combina revisión del código, pruebas automáticas (CI: `cargo test`, `clippy`, `cargo audit`, `scripts/prueba-fase1.sh`, `scripts/prueba-firma.sh`) y pruebas manuales en una VM con Ubuntu 26.04 y en móviles reales (Pixel 10 con Android 17 y Samsung A7 con Android 10). La primera parte (0.2.1) es del 2026-12-20; la revisión complementaria (0.2.7–0.2.8) es del 2026-12-21.
 
@@ -65,7 +65,7 @@ Hallazgos de una tercera revisión estática (SEC-xxx), comprobados contra el c�
 
 Revisado sin cambios: el secreto del QR tiene 256 bits, se guarda como hash, es de un solo uso y caduca; los retos de acceso se consumen con una transición atómica (`pending → approved → consumed`); la matriz de PAM (sudo, sudo -i, polkit, GDM, login) llega siempre a la contraseña sin móvil y con el servicio parado.
 
-## Cambios de seguridad de 0.4.0
+## Cambios de seguridad de 0.3.1
 
 | Tema | Antes | Ahora |
 | --- | --- | --- |
