@@ -51,23 +51,40 @@ write() {  # write FICHERO < contenido
 
 # Pone LÍNEA antes (wait) o después (strict) de la única línea de contraseña de FICHERO,
 # sustituyendo la de MobileLogin que hubiera.
+# Con «después», un «auth include X» se convierte en «auth substack X»: en las pilas de tipo
+# Red Hat (Fedora, RHEL…), X termina con «sufficient pam_unix», que dentro de un include da
+# el acceso por bueno sin evaluar las líneas siguientes (la del móvil). En un substack, ese
+# «sufficient» solo cierra la parte de la contraseña. Al desactivar se vuelve al original.
 add_line() {
   f="$1"; l="$2"; where="$3"
   [ -f "$f" ] || { echo "No existe $f" >&2; return 1; }
-  if has "$f" && ! grep -qF "$l" "$f"; then grep -v pam_mobilelogin.so "$f" | write "$f"; fi
+  if has "$f" && ! grep -qF "$l" "$f"; then strip_lines "$f"; fi
   has "$f" && return 0
   [ "$(grep -Ec "$ANCHOR" "$f")" = 1 ] || { echo "$f no tiene la forma esperada; no se modifica" >&2; return 1; }
   [ -f "$f.orig-mobilelogin" ] || cp -a "$f" "$f.orig-mobilelogin"
   awk -v l="$l" -v w="$where" -v re="$ANCHOR" '
     $0 ~ re && w == "before" { print l }
+    $0 ~ re && w == "after" { sub(/^auth[[:blank:]]+include[[:blank:]]+/, "auth    substack     ") }
     { print }
     $0 ~ re && w == "after" { print l }' "$f" | write "$f"
 }
 
+# Quita las líneas de MobileLogin (y deshace el include→substack si lo hizo add_line).
+strip_lines() {
+  f="$1"
+  grep -v pam_mobilelogin.so "$f" | write "$f"
+  if [ -f "$f.orig-mobilelogin" ] && ! cmp -s "$f" "$f.orig-mobilelogin" \
+     && [ "$(norm < "$f")" = "$(norm < "$f.orig-mobilelogin")" ]; then
+    cp -a "$f.orig-mobilelogin" "$f"
+  fi
+}
+# Forma normalizada para comparar: substack e include cuentan igual, y los espacios también.
+norm() { sed -E 's/^auth[[:blank:]]+(include|substack)[[:blank:]]+/auth include /; s/[[:blank:]]+/ /g'; }
+
 del_line() {
   f="$1"
   has "$f" || return 0
-  grep -v pam_mobilelogin.so "$f" | write "$f"
+  strip_lines "$f"
   # Si el resultado es idéntico a la copia original, se restaura tal cual.
   if [ -f "$f.orig-mobilelogin" ] && cmp -s "$f" "$f.orig-mobilelogin"; then cp -a "$f.orig-mobilelogin" "$f"; fi
 }
@@ -103,10 +120,14 @@ gdm_off() {
   del_line "$GDM_F"
 }
 
+# ¿FICHERO solo delega la autenticación en el de sudo? (Fedora: sudo-i → «auth include sudo»).
+# Entonces hereda lo que se ponga en sudo y no se toca.
+inherits_sudo() { grep -Eq '^auth[[:blank:]]+(include|substack)[[:blank:]]+sudo([[:blank:]]|$)' "$1"; }
 sudo_set() {  # sudo_set LÍNEA DÓNDE
-  found=0
-  for f in $SUDO_FILES; do if [ -f "$f" ]; then add_line "$f" "$1" "$2"; found=1; fi; done
-  [ "$found" = 1 ] || { echo "No se encuentra la configuración PAM de sudo" >&2; return 1; }
+  [ -f /etc/pam.d/sudo ] || { echo "No se encuentra la configuración PAM de sudo" >&2; return 1; }
+  for f in $SUDO_FILES; do
+    if [ -f "$f" ] && ! inherits_sudo "$f"; then add_line "$f" "$1" "$2"; fi
+  done
 }
 sudo_on() { sudo_set "$WAIT_LINE" before; }
 sudo_strict() { sudo_set "$STRICT_LINE" after; }
@@ -184,14 +205,17 @@ case "${1:-}" in
     if [ "$1" != off ]; then
       [ -n "$MOD" ] && [ -f "$MOD" ] || { echo "Falta el módulo PAM pam_mobilelogin.so" >&2; exit 1; }
     fi
+    # Un sitio que no se pueda cambiar no impide cambiar los demás; al final, error si hubo alguno.
+    err=0
     for s in $SITES; do
       if [ "$1" = strict ] && [ "$s" = gdm ]; then
         echo "gdm no admite «contraseña y móvil»: la pantalla de inicio queda para recuperar el equipo" >&2
         continue
       fi
-      "${s}_$1"
+      "${s}_$1" || { echo "$s: no se pudo cambiar" >&2; err=1; }
     done
     for s in $SITES; do echo "$s $(site_status "$s")"; done
+    exit "$err"
     ;;
   update)
     need_root

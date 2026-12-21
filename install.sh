@@ -62,11 +62,13 @@ openssl pkeyutl -verify -pubin -inkey "$TMP/clave.pem" -rawin -in "$TMP/SHA256SU
 say "Firma de MobileLogin comprobada."
 
 say "Instalando (se pedirá tu contraseña)…"
+# Sin pantalla de inicio gráfica (servidor): sin las dependencias recomendadas de escritorio.
+if [[ -x /usr/sbin/gdm3 || -x /usr/sbin/gdm || -x /usr/bin/gdm ]]; then MIN=0; else MIN=1; fi
 case "$PM" in
-  apt) sudo apt-get install -y "$TMP/$PKG" ;;
-  dnf) sudo dnf install -y "$TMP/$PKG" ;;
+  apt) sudo apt-get install -y $([[ $MIN == 1 ]] && echo --no-install-recommends) "$TMP/$PKG" ;;
+  dnf) sudo dnf install -y $([[ $MIN == 1 ]] && echo --setopt=install_weak_deps=False) "$TMP/$PKG" ;;
   # El paquete ya está verificado con la firma de MobileLogin (no lleva firma GPG de RPM).
-  zypper) sudo zypper --non-interactive install --allow-unsigned-rpm "$TMP/$PKG" ;;
+  zypper) sudo zypper --non-interactive install --allow-unsigned-rpm $([[ $MIN == 1 ]] && echo --no-recommends) "$TMP/$PKG" ;;
 esac
 
 say "¡Instalado!"

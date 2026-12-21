@@ -31,6 +31,7 @@ install -D -m 0644 gui/org.mobilelogin.Settings.svg       "$R/usr/share/icons/hi
 install -D -m 0644 packaging/org.mobilelogin.policy       "$R/usr/share/polkit-1/actions/org.mobilelogin.policy"
 install -D -m 0644 packaging/org.mobilelogin.credentials.conf "$R/usr/share/dbus-1/system.d/org.mobilelogin.credentials.conf"
 install -D -m 0644 packaging/clave-actualizaciones.pem    "$R/usr/share/mobilelogin/clave-actualizaciones.pem"
+install -D -m 0644 packaging/selinux/mobilelogin.cil      "$R/usr/share/mobilelogin/selinux/mobilelogin.cil"
 install -D -m 0644 LICENSE                                "$R/usr/share/doc/mobilelogin/copyright"
 # APK de esta misma versión (la publicación la compila antes): el PC se la ofrece al móvil.
 APK_VERSION=""

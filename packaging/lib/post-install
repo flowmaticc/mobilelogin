@@ -2,6 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Tras instalar o actualizar MobileLogin (lo llaman el .deb y el .rpm).
 systemctl daemon-reload || true
+# SELinux (Fedora, RHEL…): el servicio en su propio dominio y solo sshd, la pantalla de
+# inicio, polkit y sudo pueden hablar con él (ver /usr/share/mobilelogin/selinux).
+if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled && command -v semodule >/dev/null 2>&1; then
+  semodule -i /usr/share/mobilelogin/selinux/mobilelogin.cil || echo "MobileLogin: no se pudo cargar la política SELinux" >&2
+  restorecon -F /usr/sbin/mobilelogind /usr/bin/mobilelogind 2>/dev/null || true
+fi
 # Política de D-Bus del ayudante de GNOME.
 busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || true
 # mdns y credentials solo arrancan si hay avahi y GDM (ver sus Condition*): en un servidor

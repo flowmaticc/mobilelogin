@@ -1,0 +1,60 @@
+; SPDX-License-Identifier: Apache-2.0
+; Política SELinux de MobileLogin (Fedora, RHEL y demás sistemas con SELinux).
+;
+; Sin ella, el servicio corre como unconfined_service_t y los procesos confinados que usan
+; PAM (sshd, la pantalla de inicio, polkit…) no pueden conectarse a su socket: el móvil no
+; intervendría (y en «contraseña y móvil» no se podría entrar). En lugar de dejarles hablar
+; con CUALQUIER servicio sin confinar, el servicio corre en su propio dominio y solo ellos
+; pueden conectarse a él.
+;
+; El dominio tiene los atributos de unconfined_service_t salvo los que el servicio no
+; necesita (cargar políticas, cambiar a permisivo, cargar módulos del kernel, tocar las
+; contraseñas del sistema). Confinarlo del todo queda para más adelante.
+; Se compila al instalar: semodule -i mobilelogin.cil
+
+(type mobilelogind_t)
+(roletype system_r mobilelogind_t)
+(typeattributeset domain (mobilelogind_t))
+(typeattributeset files_unconfined_type (mobilelogind_t))
+(typeattributeset corenet_unconfined_type (mobilelogind_t))
+(typeattributeset corenet_unlabeled_type (mobilelogind_t))
+(typeattributeset devices_unconfined_type (mobilelogind_t))
+(typeattributeset dbusd_unconfined (mobilelogind_t))
+(typeattributeset unconfined_domain_type (mobilelogind_t))
+(typeattributeset named_filetrans_domain (mobilelogind_t))
+(typeattributeset process_uncond_exempt (mobilelogind_t))
+
+(type mobilelogind_exec_t)
+(roletype object_r mobilelogind_exec_t)
+(typeattributeset file_type (mobilelogind_exec_t))
+(typeattributeset exec_type (mobilelogind_exec_t))
+(typeattributeset entry_type (mobilelogind_exec_t))
+; /usr/sbin y /usr/bin: en Fedora 42+ /usr/sbin es un enlace a /usr/bin.
+(filecon "/usr/sbin/mobilelogind" file (system_u object_r mobilelogind_exec_t ((s0) (s0))))
+(filecon "/usr/bin/mobilelogind" file (system_u object_r mobilelogind_exec_t ((s0) (s0))))
+
+; systemd arranca el servicio en su dominio.
+(typetransition init_t mobilelogind_exec_t process mobilelogind_t)
+(allow init_t mobilelogind_exec_t (file (getattr open read execute map)))
+(allow init_t mobilelogind_t (process (transition siginh)))
+; El servicio usa NoNewPrivileges=yes: el cambio de dominio necesita este permiso.
+(allow init_t mobilelogind_t (process2 (nnp_transition nosuid_transition)))
+(allow mobilelogind_t mobilelogind_exec_t (file (entrypoint getattr open read execute map)))
+
+; La red actual (redes de confianza) se lee de /proc/net/route y /proc/net/arp.
+(allow mobilelogind_t proc_net_t (dir (getattr search)))
+(allow mobilelogind_t proc_net_t (lnk_file (getattr read)))
+(allow mobilelogind_t proc_net_t (file (getattr open read)))
+
+; Quién puede hablar con el servicio por su socket de control (el servicio decide qué puede
+; pedir cada uno según su uid, con SO_PEERCRED). Cada regla es opcional: si una versión de la
+; política no tiene ese tipo, la regla se ignora y el resto se carga igual.
+(optional ml_sshd_session (allow sshd_session_t mobilelogind_t (unix_stream_socket (connectto))))
+(optional ml_sshd (allow sshd_t mobilelogind_t (unix_stream_socket (connectto))))
+(optional ml_xdm (allow xdm_t mobilelogind_t (unix_stream_socket (connectto))))
+(optional ml_local_login (allow local_login_t mobilelogind_t (unix_stream_socket (connectto))))
+(optional ml_policykit_auth (allow policykit_auth_t mobilelogind_t (unix_stream_socket (connectto))))
+(optional ml_policykit (allow policykit_t mobilelogind_t (unix_stream_socket (connectto))))
+(optional ml_sysadm_sudo (allow sysadm_sudo_t mobilelogind_t (unix_stream_socket (connectto))))
+(optional ml_staff_sudo (allow staff_sudo_t mobilelogind_t (unix_stream_socket (connectto))))
+(optional ml_user_sudo (allow user_sudo_t mobilelogind_t (unix_stream_socket (connectto))))
