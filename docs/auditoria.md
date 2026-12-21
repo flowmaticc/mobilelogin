@@ -1,4 +1,4 @@
-# Auditoría de seguridad y estabilidad — v0.2.8
+# Auditoría de seguridad y estabilidad — v0.3.0
 
 Revisión interna, no una auditoría externa independiente. Combina revisión del código, pruebas automáticas (CI: `cargo test`, `clippy`, `cargo audit`, `scripts/prueba-fase1.sh`, `scripts/prueba-firma.sh`) y pruebas manuales en una VM con Ubuntu 26.04 y en móviles reales (Pixel 10 con Android 17 y Samsung A7 con Android 10). La primera parte (0.2.1) es del 2026-12-20; la revisión complementaria (0.2.7–0.2.8) es del 2026-12-21.
 
@@ -50,7 +50,20 @@ Hallazgos de dos revisiones estáticas externas (ML-xx), comprobados contra el c
 | F.3 | Baja | Un pánico con un mutex tomado dejaba inservible el servicio sin cerrarlo (37 `lock().unwrap()`) | Los bloqueos se recuperan tras un pánico | Tests |
 | — | Baja (uso) | Al vincular, cualquier error decía «comprueba la Wi-Fi»; el PC cortaba a los 30 s si se tardaba en poner la huella | Mensajes según la causa, aviso previo si no hay huella registrada y 90 s de plazo | — |
 
-Revisado sin cambios: consultas SQL siempre con parámetros; validación coherente de nombres de usuario en PAM y en el servicio; las transferencias de la APK no tienen desplazamientos (ML-09 no aplica); mDNS solo sirve para descubrir, y la identidad la da el certificado fijado (ML-15). `cargo audit` no señala ningún aviso desde que se actualizaron las dependencias (p256 0.14, rusqlite 0.44).
+Revisado sin cambios: consultas SQL siempre con parámetros; validación coherente de nombres de usuario en PAM y en el servicio; mDNS solo sirve para descubrir, y la identidad la da el certificado fijado (ML-15). `cargo audit` no señala ningún aviso desde que se actualizaron las dependencias (p256 0.14, rusqlite 0.44).
+
+## Revisión de la atestación y de las actualizaciones (0.3.0)
+
+Hallazgos de una tercera revisión estática (SEC-xxx), comprobados contra el código.
+
+| # | Hallazgo | Estado | Corrección |
+| --- | --- | --- | --- |
+| SEC-001 | Sin huella de firma en `apk.json`, la firma de la app no se comprobaba | Confirmado en 0.2.8 | `expected_signers()` falla cerrado (también con una huella mal escrita); solo el modo de pruebas lo permite |
+| SEC-002 | Solo se comprobaban las firmas de la cadena y la raíz | Confirmado | Emisores CA con `keyCertSign` y `pathLen`, y rechazo de extensiones críticas desconocidas. **No se exigen fechas**: las cadenas reales de móviles con claves de fábrica llevan la raíz de Google de 2016 e intermedios caducados el 24/05/2026, con los móviles en uso, y la clave de atestación del lote es `CA:FALSE` por diseño. Comprobado con 29 cadenas reales públicas |
+| SEC-003 | Lector DER propio permisivo | Confirmado (incluido un entero de 9 bytes que se truncaba en silencio) | DER canónico, enteros estrictos, tipos comprobados, campos repetidos y bytes sobrantes rechazados; fuzzing ligero y cadenas reales como regresión |
+| SEC-004 | La app no comprobaba el desplazamiento de cada trozo de la actualización (en la revisión de 0.2.7 se dijo por error que el protocolo no tenía desplazamientos) | Confirmado | Orden exacto, sin repetidos, tamaño exacto al terminar y ningún trozo después; el SHA-256 y la firma de Android se siguen exigiendo |
+
+Revisado sin cambios: el secreto del QR tiene 256 bits, se guarda como hash, es de un solo uso y caduca; los retos de acceso se consumen con una transición atómica (`pending → approved → consumed`); la matriz de PAM (sudo, sudo -i, polkit, GDM, login) llega siempre a la contraseña sin móvil y con el servicio parado.
 
 ## Revisado sin hallazgos
 
