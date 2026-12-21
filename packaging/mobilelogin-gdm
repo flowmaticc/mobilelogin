@@ -22,16 +22,14 @@
 # y openSUSE (include common-auth). Solo se inserta o quita UNA línea por fichero y, antes
 # del primer cambio, se guarda una copia exacta que se restaura al desactivar.
 set -eu
-GDM_F=/etc/pam.d/gdm-password
 GDM_LINE='auth    optional        pam_mobilelogin.so mode=notify timeout=60'
 # Éxito → entra sin contraseña; cualquier otro resultado → sigue con la contraseña.
 WAIT_LINE='auth    [success=done default=ignore]   pam_mobilelogin.so mode=wait timeout=20'
 # Tras la contraseña, el móvil es obligatorio.
 STRICT_LINE='auth    required        pam_mobilelogin.so mode=wait require timeout=30'
-SUDO_FILES="/etc/pam.d/sudo /etc/pam.d/sudo-i"
-SSH_F=/etc/pam.d/sshd
-POLKIT_F=/etc/pam.d/polkit-1
-POLKIT_VENDORS="/usr/lib/pam.d/polkit-1 /usr/share/pam.d/polkit-1 /etc/pam.d/polkit-1.dist"
+# Dónde trae cada distro sus ficheros PAM si no están en /etc/pam.d (Ubuntu: polkit en
+# /usr/lib/pam.d; openSUSE: casi todos en /usr/lib/pam.d o /usr/etc/pam.d).
+VENDOR_DIRS="/usr/lib/pam.d /usr/etc/pam.d /usr/share/pam.d"
 MARK='# Creado por MobileLogin a partir del fichero del sistema; se borra al desactivarlo.'
 OVIRT=/etc/pam.d/gdm-ovirtcred
 MOD="$(ls /usr/lib/*/security/pam_mobilelogin.so /usr/lib64/security/pam_mobilelogin.so \
@@ -41,9 +39,6 @@ ANCHOR='^(@include[[:blank:]]+common-auth|auth[[:blank:]]+(include|substack)[[:b
 
 need_root() { [ "$(id -u)" = 0 ] || { echo "Hace falta root" >&2; exit 1; }; }
 has() { [ -f "$1" ] && grep -q pam_mobilelogin.so "$1"; }
-mode_of() {  # off | on | strict
-  if ! has "$1"; then echo off; elif grep -q 'pam_mobilelogin.so mode=wait require' "$1"; then echo strict; else echo on; fi
-}
 
 write() {  # write FICHERO < contenido
   TMP="$(mktemp)"; cat > "$TMP"; install -m 0644 -o root -g root "$TMP" "$1"; rm -f "$TMP"
@@ -89,22 +84,56 @@ del_line() {
   if [ -f "$f.orig-mobilelogin" ] && cmp -s "$f" "$f.orig-mobilelogin"; then cp -a "$f.orig-mobilelogin" "$f"; fi
 }
 
+# --------------------------------------------------------------- ficheros de cada sitio
+
+vendor_of() {  # fichero del sistema fuera de /etc/pam.d, si lo hay
+  for d in $VENDOR_DIRS; do [ -f "$d/$1" ] && { echo "$d/$1"; return 0; }; done
+  [ -f "/etc/pam.d/$1.dist" ] && { echo "/etc/pam.d/$1.dist"; return 0; }
+  return 1
+}
+marked() { [ -f "$1" ] && head -n1 "$1" | grep -qxF "$MARK"; }
+present() { [ -f "/etc/pam.d/$1" ] || vendor_of "$1" >/dev/null; }
+# Contenido efectivo de un servicio PAM (el de /etc/pam.d tiene prioridad).
+content_of() { if [ -f "/etc/pam.d/$1" ]; then cat "/etc/pam.d/$1"; else cat "$(vendor_of "$1")"; fi; }
+
+# Deja /etc/pam.d/NOMBRE listo para modificar. Si el sistema lo trae fuera de /etc, se crea
+# en /etc/pam.d (que tiene prioridad) una copia marcada, que se regenera en cada activación
+# para recoger sus cambios y se borra al desactivar.
+prepare() {
+  f="/etc/pam.d/$1"
+  if [ ! -f "$f" ] || marked "$f"; then
+    src="$(vendor_of "$1")" || { echo "No se encuentra la configuración PAM de $1" >&2; return 1; }
+    { echo "$MARK"; cat "$src"; } | write "$f"
+    rm -f "$f.orig-mobilelogin"
+  fi
+}
+set_file() { prepare "$1" && add_line "/etc/pam.d/$1" "$2" "$3"; }      # NOMBRE LÍNEA DÓNDE
+unset_file() {
+  f="/etc/pam.d/$1"
+  if marked "$f"; then rm -f "$f" "$f.orig-mobilelogin"; elif [ -f "$f" ]; then del_line "$f"; fi
+}
+mode_of() {  # off | on | strict
+  f="/etc/pam.d/$1"
+  if ! has "$f"; then echo off; elif grep -q 'pam_mobilelogin.so mode=wait require' "$f"; then echo strict; else echo on; fi
+}
+
 # Servicio PAM que GNOME usa para canjear la aprobación del móvil: se genera a partir del
 # gdm-password de ESTE sistema (sus líneas de cuenta, contraseña y sesión) cambiando solo la
 # autenticación por el canje del token. Así sirve en cualquier distro.
 ovirt_write() {
-  [ -f "$GDM_F" ] || { echo "No existe $GDM_F (¿GNOME/GDM instalado?)" >&2; return 1; }
+  present gdm-password || { echo "No existe gdm-password (¿GNOME/GDM instalado?)" >&2; return 1; }
   {
     echo '#%PAM-1.0'
-    echo "# Creado por MobileLogin a partir de $GDM_F: GNOME canjea aquí el token de un solo"
-    echo '# uso que recibió por D-Bus cuando el móvil aprobó el acceso.'
+    echo '# Creado por MobileLogin a partir de gdm-password: GNOME canjea aquí el token de un'
+    echo '# solo uso que recibió por D-Bus cuando el móvil aprobó el acceso.'
     echo 'auth    required        pam_mobilelogin.so mode=token'
     echo 'auth    requisite       pam_nologin.so'
     echo 'auth    required        pam_succeed_if.so user != root quiet_success'
     echo '-auth   optional        pam_gnome_keyring.so'
     # Cuenta, contraseña y sesión, tal cual las tiene gdm-password (sin su autenticación ni
-    # líneas de MobileLogin).
-    grep -Ev '^[[:blank:]]*-?auth[[:blank:]]|^@include[[:blank:]]+common-auth|pam_mobilelogin|^#%PAM' "$GDM_F"
+    # líneas o marcas de MobileLogin).
+    content_of gdm-password | grep -Fvx "$MARK" \
+      | grep -Ev '^[[:blank:]]*-?auth[[:blank:]]|^@include[[:blank:]]+common-auth|pam_mobilelogin|^#%PAM'
   } | write "$OVIRT"
 }
 
@@ -113,75 +142,56 @@ gdm_on() {
     echo "$OVIRT ya existe y no es de MobileLogin; no se modifica" >&2; return 1
   fi
   ovirt_write
-  add_line "$GDM_F" "$GDM_LINE" before
+  set_file gdm-password "$GDM_LINE" before
 }
 gdm_off() {
   if has "$OVIRT"; then rm -f "$OVIRT"; fi
-  del_line "$GDM_F"
+  unset_file gdm-password
 }
 
-# ¿FICHERO solo delega la autenticación en el de sudo? (Fedora: sudo-i → «auth include sudo»).
+# ¿NOMBRE solo delega la autenticación en sudo? (Fedora: sudo-i → «auth include sudo»).
 # Entonces hereda lo que se ponga en sudo y no se toca.
-inherits_sudo() { grep -Eq '^auth[[:blank:]]+(include|substack)[[:blank:]]+sudo([[:blank:]]|$)' "$1"; }
+inherits_sudo() { content_of "$1" | grep -Eq '^auth[[:blank:]]+(include|substack)[[:blank:]]+sudo([[:blank:]]|$)'; }
 sudo_set() {  # sudo_set LÍNEA DÓNDE
-  [ -f /etc/pam.d/sudo ] || { echo "No se encuentra la configuración PAM de sudo" >&2; return 1; }
-  for f in $SUDO_FILES; do
-    if [ -f "$f" ] && ! inherits_sudo "$f"; then add_line "$f" "$1" "$2"; fi
-  done
+  present sudo || { echo "No se encuentra la configuración PAM de sudo" >&2; return 1; }
+  set_file sudo "$1" "$2" || return 1
+  if present sudo-i && ! inherits_sudo sudo-i; then set_file sudo-i "$1" "$2"; fi
 }
 sudo_on() { sudo_set "$WAIT_LINE" before; }
 sudo_strict() { sudo_set "$STRICT_LINE" after; }
-sudo_off() { for f in $SUDO_FILES; do del_line "$f"; done; }
+sudo_off() { unset_file sudo; unset_file sudo-i; }
 
-polkit_prepare() {
-  # Algunas distros traen el fichero de polkit fuera de /etc (Ubuntu: /usr/lib/pam.d). Se
-  # crea uno propio en /etc/pam.d, que tiene prioridad, a partir del del sistema.
-  if [ ! -f "$POLKIT_F" ] || head -n1 "$POLKIT_F" | grep -qxF "$MARK"; then
-    src=""
-    for v in $POLKIT_VENDORS; do [ -f "$v" ] && { src="$v"; break; }; done
-    [ -n "$src" ] || { echo "No se encuentra la configuración PAM de polkit" >&2; return 1; }
-    { echo "$MARK"; cat "$src"; } | write "$POLKIT_F"
-    rm -f "$POLKIT_F.orig-mobilelogin"
-  fi
-}
-polkit_on() { polkit_prepare; add_line "$POLKIT_F" "$WAIT_LINE" before; }
-polkit_strict() { polkit_prepare; add_line "$POLKIT_F" "$STRICT_LINE" after; }
-polkit_off() {
-  if [ -f "$POLKIT_F" ] && head -n1 "$POLKIT_F" | grep -qxF "$MARK"; then rm -f "$POLKIT_F"; return 0; fi
-  del_line "$POLKIT_F"
-}
+polkit_on() { set_file polkit-1 "$WAIT_LINE" before; }
+polkit_strict() { set_file polkit-1 "$STRICT_LINE" after; }
+polkit_off() { unset_file polkit-1; }
 
-ssh_on() { add_line "$SSH_F" "$WAIT_LINE" before; ssh_note; }
-ssh_strict() { add_line "$SSH_F" "$STRICT_LINE" after; ssh_note; }
-ssh_off() { del_line "$SSH_F"; }
+ssh_on() { set_file sshd "$WAIT_LINE" before && ssh_note; }
+ssh_strict() { set_file sshd "$STRICT_LINE" after && ssh_note; }
+ssh_off() { unset_file sshd; }
 ssh_note() {
   # Con clave pública SSH no se pasa por la autenticación de PAM: el móvil solo interviene
   # en los accesos con contraseña (PasswordAuthentication o KbdInteractiveAuthentication).
-  if ! sshd -T 2>/dev/null | grep -qi '^usepam yes'; then
+  if command -v sshd >/dev/null && ! sshd -T 2>/dev/null | grep -qi '^usepam yes'; then
     echo "Aviso: sshd no tiene UsePAM yes; el móvil no intervendrá en SSH" >&2
   fi
+  return 0
 }
 
 site_status() {
   case "$1" in
-    gdm) mode_of "$GDM_F" ;;
-    sudo) mode_of /etc/pam.d/sudo ;;
-    polkit) mode_of "$POLKIT_F" ;;
-    ssh) mode_of "$SSH_F" ;;
+    gdm) mode_of gdm-password ;;
+    sudo) mode_of sudo ;;
+    polkit) mode_of polkit-1 ;;
+    ssh) mode_of sshd ;;
   esac
 }
 
 # Sitios que existen en este sistema (en un servidor sin GNOME no hay gdm ni, a veces, polkit).
-polkit_present() {
-  [ -f "$POLKIT_F" ] && return 0
-  for v in $POLKIT_VENDORS; do [ -f "$v" ] && return 0; done
-  return 1
-}
 available() {
-  if [ -f "$GDM_F" ]; then echo gdm; fi
-  if [ -f /etc/pam.d/sudo ]; then echo sudo; fi
-  if polkit_present; then echo polkit; fi
-  if [ -f "$SSH_F" ]; then echo ssh; fi
+  if present gdm-password; then echo gdm; fi
+  if present sudo; then echo sudo; fi
+  if present polkit-1; then echo polkit; fi
+  if present sshd; then echo ssh; fi
 }
 
 sites() {
