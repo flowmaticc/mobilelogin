@@ -14,7 +14,7 @@
 
 ## Instalación
 
-### En el PC (Ubuntu 24.04 o posterior, GNOME)
+### En el PC (Ubuntu, Debian, Fedora, RHEL u openSUSE; con escritorio GNOME o servidor)
 
 Un solo comando:
 
@@ -67,14 +67,45 @@ La app de escritorio también muestra este QR en «App para Android → Mostrar 
 | **Pantalla de inicio y de bloqueo** | Te llega un aviso al móvil. Puedes escribir la contraseña o aprobar en el móvil, lo que llegue antes. |
 | **Comandos de administrador (sudo)** | Si el móvil está conectado, `sudo` espera tu aprobación hasta 20 s. Si la rechazas, no respondes o el móvil no está, pide la contraseña como siempre. |
 | **Ventanas de administrador** | Instalar programas, cambiar ajustes del sistema…: igual que `sudo`. |
+| **Acceso remoto (SSH)** | Entradas por SSH con contraseña (servidores). Con clave pública, SSH no pasa por esta comprobación. |
 
-La contraseña sigue funcionando siempre. Aprobar `sudo` o una ventana de administrador da permisos de administrador; el móvil lo indica en la solicitud. Al desactivar un sitio o desinstalar MobileLogin, su configuración vuelve a ser exactamente la de antes.
+En `sudo`, las ventanas de administrador y SSH puedes elegir **«Contraseña y móvil»**: además de la contraseña hará falta aprobar en el móvil ([docs/modo-estricto.md](docs/modo-estricto.md)). La pantalla de inicio nunca lo exige: queda para recuperar el equipo.
+
+Opcional: en **«Redes de confianza»** puedes hacer que el PC solo atienda al móvil en tu red de casa, y no en otras redes como la de una cafetería.
+
+La contraseña sigue funcionando siempre (salvo donde elijas «Contraseña y móvil»). Aprobar `sudo` o una ventana de administrador da permisos de administrador; el móvil lo indica en la solicitud. Al desactivar un sitio o desinstalar MobileLogin, su configuración vuelve a ser exactamente la de antes.
+
+### En un servidor (sin escritorio)
+
+El mismo instalador funciona en servidores: no instala nada de escritorio y todo se maneja desde la terminal.
+
+```bash
+sudo mobilelogin-ctl pair --user TU_USUARIO      # QR en la terminal: escanéalo con «Vincular un PC» en la app
+sudo mobilelogin-gdm on ssh                      # SSH: móvil o contraseña
+sudo mobilelogin-gdm strict sudo                 # sudo: contraseña y móvil
+sudo mobilelogin-gdm status-all                  # estado de cada sitio
+sudo mobilelogin-ctl trust-network               # opcional: atender al móvil solo en esta red
+mobilelogin-ctl devices                          # tus móviles
+```
+
+Antes de poner SSH o sudo en «contraseña y móvil» en un servidor remoto, asegúrate de tener otra vía de administración, como una consola del proveedor o una clave SSH.
+
+### Distribuciones probadas
+
+| Distribución | Paquete | Probado |
+| --- | --- | --- |
+| Ubuntu 26.04 (GNOME) | `.deb` | GDM, bloqueo, sudo, polkit, móvil real (Pixel 10, Galaxy A7) |
+| Debian 13 (servidor) | `.deb` | SSH con contraseña, sudo, los tres modos, desinstalar y purgar |
+| Fedora 45 (servidor, SELinux) | `.rpm` | SSH y sudo en los tres modos, política SELinux, firewalld |
+| openSUSE Tumbleweed (servidor, SELinux) | `.rpm` | SSH en los tres modos con móvil simulado |
+
+En Fedora, RHEL y openSUSE el paquete instala una política SELinux propia para que sshd, la pantalla de inicio y polkit puedan hablar con el servicio. El cortafuegos que se configura es ufw o firewalld, el que esté activo. Arch y otras distribuciones aún no tienen paquete.
 
 ### Actualizar
 
 **Todo se actualiza solo:**
 
-- **PC:** un temporizador de systemd busca versiones nuevas al arrancar y cada 6 horas. Las descarga de las publicaciones de GitHub, comprueba su SHA-256 y las instala. Es lo único que usa Internet. Se desactiva con `AUTO_UPDATE=no` en `/etc/mobilelogin/update.conf`; también hay un botón «Buscar ahora» en la app de escritorio.
+- **PC:** un temporizador de systemd busca versiones nuevas al arrancar y cada 6 horas. Las descarga de las publicaciones de GitHub, comprueba la firma y el SHA-256 y las instala con el gestor de paquetes del sistema (`.deb` o `.rpm`). Es lo único que usa Internet. Se desactiva con `AUTO_UPDATE=no` en `/etc/mobilelogin/update.conf`; también hay un botón «Buscar ahora» en la app de escritorio.
 - **Móvil:** el paquete del PC trae la app de su misma versión. Cuando el móvil se conecta con una versión anterior, la descarga **desde tu PC**, por la red local y sin Internet. Android solo la instala si está firmada con la misma clave que la app actual.
   - La primera actualización desde el PC pide tu confirmación: Android tiene que permitir que MobileLogin instale su propia actualización.
   - Desde entonces, en Android 12 o posterior, se descargan e instalan en segundo plano.
@@ -84,8 +115,9 @@ La contraseña sigue funcionando siempre. Aprobar `sudo` o una ventana de admini
 ### Desinstalar
 
 ```bash
-sudo apt remove mobilelogin    # deja GDM, sudo y polkit exactamente como estaban
+sudo apt remove mobilelogin    # deja GDM, sudo, polkit y SSH exactamente como estaban
 sudo apt purge mobilelogin     # además borra los móviles vinculados y el certificado del equipo
+sudo dnf remove mobilelogin    # Fedora/RHEL (o: sudo zypper remove mobilelogin en openSUSE)
 ```
 
 ## Cómo funciona
