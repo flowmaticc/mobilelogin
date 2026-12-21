@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Burbuja en el icono de «Inicio de sesión con el móvil»: cuántos móviles tienes vinculados.
+
+Arranca con la sesión (autostart) y, cada pocos segundos, pregunta a mobilelogin-ctl por
+TUS móviles (el servicio solo enseña a cada usuario los suyos) y publica el número con la
+interfaz de D-Bus que entiende el dock de Ubuntu (com.canonical.Unity.LauncherEntry).
+No guarda nada ni habla con la red.
+"""
+
+import json
+import subprocess
+import sys
+
+from gi.repository import Gio, GLib
+
+APP_URI = "application://org.mobilelogin.Settings.desktop"
+CTL = "/usr/sbin/mobilelogin-ctl"
+PATH = "/org/mobilelogin/Badge"
+INTERVAL = 5
+
+
+def count_devices():
+    """Móviles vinculados (no quitados) del usuario, o None si no se puede saber."""
+    try:
+        out = subprocess.run([CTL, "devices", "--json"], capture_output=True, text=True, timeout=5, check=True).stdout
+        return sum(1 for d in json.loads(out) if not d.get("revoked_at"))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def emit(bus, n):
+    props = {
+        "count": GLib.Variant("x", n or 0),
+        "count-visible": GLib.Variant("b", bool(n)),
+    }
+    bus.emit_signal(None, PATH, "com.canonical.Unity.LauncherEntry", "Update",
+                    GLib.Variant("(sa{sv})", (APP_URI, props)))
+
+
+def main():
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+    def tick():
+        n = count_devices()
+        if n is not None:
+            emit(bus, n)
+        return True
+
+    tick()
+    GLib.timeout_add_seconds(INTERVAL, tick)
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

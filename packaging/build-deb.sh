@@ -28,6 +28,8 @@ install -D -m 0755 packaging/mobilelogin-firewall         "$R/usr/sbin/mobilelog
 install -D -m 0644 packaging/mobilelogin-update.timer     "$R/usr/lib/systemd/system/mobilelogin-update.timer"
 install -D -m 0644 target/pam_mobilelogin.so              "$R/usr/lib/$MULTIARCH/security/pam_mobilelogin.so"
 install -D -m 0755 gui/mobilelogin-settings               "$R/usr/bin/mobilelogin-settings"
+install -D -m 0755 gui/mobilelogin-badge                  "$R/usr/bin/mobilelogin-badge"
+install -D -m 0644 gui/org.mobilelogin.Badge.desktop      "$R/etc/xdg/autostart/org.mobilelogin.Badge.desktop"
 install -D -m 0644 gui/org.mobilelogin.Settings.desktop   "$R/usr/share/applications/org.mobilelogin.Settings.desktop"
 install -D -m 0644 gui/org.mobilelogin.Settings.svg       "$R/usr/share/icons/hicolor/scalable/apps/org.mobilelogin.Settings.svg"
 install -D -m 0644 packaging/pam.d/gdm-ovirtcred          "$R/usr/share/mobilelogin/gdm-ovirtcred"
