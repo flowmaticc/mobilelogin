@@ -22,7 +22,27 @@ Un solo comando:
 curl -fsSL https://raw.githubusercontent.com/flowmaticc/mobilelogin/main/install.sh | bash
 ```
 
-Descarga el último paquete `.deb`, comprueba su suma SHA-256, lo instala con todo lo necesario y muestra el QR para descargar la app del móvil.
+Descarga el último paquete `.deb`, comprueba la **firma** de MobileLogin y su suma SHA-256, lo instala con todo lo necesario y muestra el QR para descargar la app del móvil. Si la firma falta o no es válida, no instala nada.
+
+> `curl … | bash` ejecuta el script sin comprobarlo antes. HTTPS protege la descarga, pero no garantiza quién publicó el fichero. Si prefieres comprobarlo todo antes de ejecutar nada, usa la instalación verificada.
+
+#### Instalación verificada
+
+```bash
+cd "$(mktemp -d)"
+for f in install.sh SHA256SUMS SHA256SUMS.sig; do
+  curl -fsSLO "https://github.com/flowmaticc/mobilelogin/releases/latest/download/$f"
+done
+printf '%s\n' '-----BEGIN PUBLIC KEY-----' \
+  'MCowBQYDK2VwAyEAwpah3TvKZH2mhznglnRvIsAauF08P0ieOaEwmegzJ0Y=' \
+  '-----END PUBLIC KEY-----' > clave.pem
+openssl pkey -pubin -in clave.pem -outform DER | sha256sum   # debe empezar por 11f2d674
+openssl pkeyutl -verify -pubin -inkey clave.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+grep -x '[0-9a-f]\{64\}  install.sh' SHA256SUMS | sha256sum -c -
+bash install.sh
+```
+
+Si alguna comprobación falla, no sigas. Huella completa de la clave pública: `11f2d674853496cbff2f399cfebbaab44e4ca62b1b6f34fe77449d58c40d4ab2`. Si puedes, compárala con una copia que no venga de esta misma página (por ejemplo, la de un equipo que ya lo tenga instalado: `/usr/share/mobilelogin/clave-actualizaciones.pem`). Cómo se firman las versiones: [docs/firma-actualizaciones.md](docs/firma-actualizaciones.md).
 
 También puedes descargar `mobilelogin_amd64.deb` desde [Releases](https://github.com/flowmaticc/mobilelogin/releases/latest) e instalarlo con `sudo apt install ./mobilelogin_amd64.deb`.
 

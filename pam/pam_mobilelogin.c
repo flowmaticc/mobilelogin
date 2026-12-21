@@ -15,6 +15,7 @@
  * GDM usa mode=notify en gdm-password (contraseña en paralelo) y mode=token en gdm-ovirtcred.
  */
 
+#define _GNU_SOURCE /* struct ucred */
 #define PAM_SM_AUTH
 #include <security/pam_ext.h>
 #include <security/pam_modules.h>
@@ -141,7 +142,25 @@ static int ctl_open(pam_handle_t *pamh, const struct opts *o, const char *req, s
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0)
         return -1;
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || write_all(fd, req, n) != 0) {
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        if (o->debug)
+            pam_syslog(pamh, LOG_DEBUG, "servicio no disponible (%s)", strerror(errno));
+        close(fd);
+        return -1;
+    }
+    /* En la ruta del sistema, el servicio tiene que ser root (lo dice el kernel, no el
+     * servicio). Solo root puede crear /run/mobilelogin, así que esto es una defensa extra;
+     * con socket=RUTA (pruebas) el administrador ya eligió en quién confiar. */
+    if (strcmp(o->sock_path, DEFAULT_SOCKET) == 0) {
+        struct ucred cred;
+        socklen_t len = sizeof(cred);
+        if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0 || cred.uid != 0) {
+            pam_syslog(pamh, LOG_ERR, "el servicio de %s no es de root; se ignora", o->sock_path);
+            close(fd);
+            return -1;
+        }
+    }
+    if (write_all(fd, req, n) != 0) {
         if (o->debug)
             pam_syslog(pamh, LOG_DEBUG, "servicio no disponible (%s)", strerror(errno));
         close(fd);

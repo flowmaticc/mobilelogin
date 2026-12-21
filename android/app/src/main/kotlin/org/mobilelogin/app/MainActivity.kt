@@ -231,6 +231,12 @@ class MainActivity : Activity() {
                 "Este móvil ya está vinculado con «${it.hostName}». Si quieres volver a vincularlo, quítalo primero de la lista.",
             )
         }
+        if (!WizardActivity.biometricReady(this)) {
+            return info(
+                "Falta una huella",
+                "Para vincular un PC, el móvil necesita al menos una huella registrada: con ella se aprueba cada inicio de sesión. Regístrala en Ajustes › Seguridad y vuelve a escanear el código.",
+            )
+        }
         AlertDialog.Builder(this)
             .setTitle("Vincular «${payload.hostName}»")
             .setMessage(
@@ -290,7 +296,7 @@ class MainActivity : Activity() {
                 l?.close()
                 Keys.deleteSlot(slot)
                 Hub.note("No se pudo vincular: ${e.message}")
-                runOnUiThread { info("No se pudo vincular", "No se pudo conectar con el PC: ${e.message}\n\nComprueba que el móvil está en la misma Wi-Fi que el PC.") }
+                runOnUiThread { info("No se pudo vincular", pairingError(e)) }
             }
         }.start()
     }
@@ -347,9 +353,24 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             Keys.deleteSlot(slot)
             Hub.note("No se pudo vincular: ${e.message}")
+            runOnUiThread { info("No se pudo vincular", pairingError(e)) }
         } finally {
             l.close()
         }
+    }
+
+    /**
+     * Explicación de un fallo al vincular. La pista de la Wi-Fi solo se da cuando el fallo es
+     * de red; si no, confundiría (por ejemplo, cuando falta la huella).
+     */
+    private fun pairingError(e: Exception): String = when (e) {
+        is java.net.ConnectException, is java.net.NoRouteToHostException, is java.net.UnknownHostException ->
+            "No se pudo conectar con el PC (${e.message}).\n\nComprueba que el móvil está en la misma Wi-Fi que el PC y que no hay una VPN activa en el móvil."
+        is java.net.SocketTimeoutException ->
+            "El PC no respondió a tiempo.\n\nComprueba que el móvil está en la misma Wi-Fi que el PC y vuelve a intentarlo."
+        is javax.net.ssl.SSLException, is java.security.cert.CertificateException ->
+            "La identidad del PC no coincide con la del código. Genera un código nuevo en el PC y vuelve a escanearlo."
+        else -> "Error: ${e.message}"
     }
 
     /** Secreto del código cuyo diálogo de vinculación está abierto ahora. */
