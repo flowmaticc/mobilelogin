@@ -1,0 +1,4 @@
+Cadenas de atestación de Android reales y públicas, copiadas de
+https://github.com/android/keyattestation (carpeta testdata), licencia Apache-2.0,
+Copyright The Android Open Source Project. Se usan solo en las pruebas de
+crates/daemon/src/attest.rs. Los nombres son «dispositivo_sdk_caso.pem».

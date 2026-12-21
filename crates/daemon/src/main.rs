@@ -174,21 +174,11 @@ fn pair_device(
     let att = if auth_chain.is_none() && conn_chain.is_none() && st.allow_unattested {
         format!("SIN VERIFICAR (modo pruebas): {}", attestation.unwrap_or("none"))
     } else {
-        let signers: Vec<Vec<u8>> = st
-            .apk
-            .as_ref()
-            .and_then(|(i, _)| i.signer_sha256.as_deref())
-            .and_then(|h| hex::decode(h).ok())
-            .into_iter()
-            .collect();
-        let summary = attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?, &signers)?;
-        // Sin la huella de la firma oficial cualquier app con el mismo nombre podría
-        // vincularse: solo se permite en modo de pruebas.
-        ensure!(
-            !signers.is_empty() || st.allow_unattested,
-            "este PC no sabe cuál es la firma oficial de la app (falta apk.json); no se vincula"
-        );
-        summary
+        let signers = attest::expected_signers(
+            st.apk.as_ref().and_then(|(i, _)| i.signer_sha256.as_deref()),
+            st.allow_unattested,
+        )?;
+        attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?, &signers)?
     };
 
     let db = st.db.lock_ok();
