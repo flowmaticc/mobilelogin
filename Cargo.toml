@@ -16,7 +16,7 @@ clap = { version = "4", features = ["derive"] }
 futures = "0.3"
 hex = "0.4"
 libc = "0.2"
-p256 = "0.13"
+p256 = "0.14"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "aws_lc_rs"] }
