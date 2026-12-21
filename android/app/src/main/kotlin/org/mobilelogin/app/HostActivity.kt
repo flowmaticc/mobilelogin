@@ -90,7 +90,7 @@ class HostActivity : Activity() {
             setTextColor(0xFFD32F2F.toInt())
             setOnClickListener { confirmRemove() }
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = pad * 2 })
-        setContentView(ScrollView(this).apply { addView(col) })
+        setContentView(ScrollView(this).apply { addView(col) }.also { Security.protect(it) })
     }
 
     override fun onResume() {
@@ -168,7 +168,7 @@ class HostActivity : Activity() {
             .setMessage("$warn\n\nTe pediré la huella.")
             .setPositiveButton("Continuar") { _, _ -> request(action) }
             .setNegativeButton("Cancelar", null)
-            .show()
+            .showProtected()
     }
 
     /** Pide la acción al PC; sigue en onActionMessage cuando llega el reto. */
@@ -255,7 +255,7 @@ class HostActivity : Activity() {
             )
             .setPositiveButton("Quitar") { _, _ -> if (connected()) request("unpair") else removeOffline() }
             .setNegativeButton("Cancelar", null)
-            .show()
+            .showProtected()
     }
 
     /** Sin conexión: la huella se exige igualmente, firmando con la clave de autorización. */

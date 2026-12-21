@@ -36,13 +36,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- El QR del PC es un enlace mobilelogin://pair?d=…: la cámara abre la app. -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="mobilelogin" android:host="pair" />
-            </intent-filter>
+            <!-- Sin enlace mobilelogin://pair: el código de vinculación solo se acepta escaneado
+                 dentro de la app (otra app, una web o adb no pueden enviarlo). Las compilaciones
+                 de depuración lo añaden en src/debug para las pruebas. -->
         </activity>
 
         <activity

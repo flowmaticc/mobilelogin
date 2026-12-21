@@ -28,6 +28,12 @@ object Hub {
 
     val pending = ConcurrentHashMap<String, Pending>()
 
+    /**
+     * Código QR escaneado por el asistente, para que la pantalla principal ofrezca vincular.
+     * Se pasa en memoria, no en el Intent: un Intent puede enviarlo cualquier app o adb.
+     */
+    @Volatile var scannedQr: String? = null
+
     /** Nota de actividad; `hostId` la asocia a un PC (para el menú de ese PC). */
     private data class Line(val text: String, val hostId: String?)
 
