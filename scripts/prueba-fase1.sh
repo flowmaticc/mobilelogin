@@ -105,13 +105,26 @@ grep -q "server_hello" <<<"$RESP" \
 grep -q "TLS rechazado" "$T/daemon.log" && bien "el servicio registró el intento sin TLS" || mal "no quedó registro del intento sin TLS"
 
 titulo "12. Servicio en modo normal: exige atestación de hardware"
-"$B/mobilelogind" --db "$T/estricto.sqlite" --socket "$T/ctl3.sock" --listen "127.0.0.1:$((PORT - 2))" 2>/dev/null &
+# APK de pruebas con una huella de firma «oficial», para que el rechazo sea por la atestación.
+mkdir -p "$T/apk" && echo "apk de pruebas" > "$T/apk/MobileLogin.apk"
+printf '{"version_name": "0", "version_code": 0, "sha256": "%s", "signer_sha256": "%s"}\n' \
+  "$(sha256sum "$T/apk/MobileLogin.apk" | cut -d' ' -f1)" "$(printf '07%.0s' $(seq 32))" > "$T/apk/apk.json"
+"$B/mobilelogind" --db "$T/estricto.sqlite" --socket "$T/ctl3.sock" --listen "127.0.0.1:$((PORT - 2))" --apk-dir "$T/apk" 2>/dev/null &
 for _ in $(seq 50); do [[ -S "$T/ctl3.sock" ]] && break; sleep 0.1; done
 PAY3="$("$B/mobilelogin-ctl" --socket "$T/ctl3.sock" pair --user "$U" --json)"
 SALIDA="$("$B/phone-sim" --state "$T/sim-estricto.json" pair --payload "$PAY3" 2>&1)"
 grep -q "no envió la atestación" <<<"$SALIDA" \
   && bien "un móvil sin atestación de hardware no se puede emparejar" \
   || mal "se emparejó un móvil sin atestación: $SALIDA"
+
+titulo "13. Sin la firma oficial de la app (falta apk.json): no se vincula ningún móvil"
+"$B/mobilelogind" --db "$T/sinfirma.sqlite" --socket "$T/ctl4.sock" --listen "127.0.0.1:$((PORT - 3))" --apk-dir "$T/no-existe" 2>/dev/null &
+for _ in $(seq 50); do [[ -S "$T/ctl4.sock" ]] && break; sleep 0.1; done
+PAY4="$("$B/mobilelogin-ctl" --socket "$T/ctl4.sock" pair --user "$U" --json)"
+SALIDA="$("$B/phone-sim" --state "$T/sim-sinfirma.json" pair --payload "$PAY4" 2>&1)"
+grep -q "falta apk.json" <<<"$SALIDA" \
+  && bien "sin la huella de la firma oficial, el PC no vincula" \
+  || mal "se vinculó sin conocer la firma oficial: $SALIDA"
 
 titulo "Auditoría"
 ctl audit --limit 60
