@@ -83,6 +83,7 @@ object Notifications {
             .setSmallIcon(R.drawable.ic_stat_mobilelogin)
             .setContentTitle("MobileLogin")
             .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setOngoing(true)
             .setContentIntent(openApp(ctx))
             .build()
