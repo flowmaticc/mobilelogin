@@ -2,3 +2,6 @@ Cadenas de atestación de Android reales y públicas, copiadas de
 https://github.com/android/keyattestation (carpeta testdata), licencia Apache-2.0,
 Copyright The Android Open Source Project. Se usan solo en las pruebas de
 crates/daemon/src/attest.rs. Los nombres son «dispositivo_sdk_caso.pem».
+
+samsung-a7-2018_sdk29_TEE_EC_FACTORY.pem: cadena capturada en el proyecto al vincular un
+Samsung Galaxy A7 (2018, Android 10, claves de fábrica) de pruebas con la app oficial.
