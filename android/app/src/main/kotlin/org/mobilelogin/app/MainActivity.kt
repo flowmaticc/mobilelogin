@@ -160,39 +160,24 @@ class MainActivity : Activity() {
             })
         }
         for (p in pcs) {
+            val on = Hub.links.containsKey(p.hostId)
             list.addView(card().apply {
                 addView(TextView(this@MainActivity).apply {
-                    text = p.hostName
+                    text = "${p.hostName}  ›"
                     textSize = 19f
                     setTypeface(typeface, Typeface.BOLD)
                 })
                 addView(TextView(this@MainActivity).apply {
-                    text = "Usuario ${p.user} · ${Hub.statuses[p.hostId] ?: "Esperando"}"
+                    text = "${if (on) "●" else "○"}  Usuario ${p.user} · ${Hub.statuses[p.hostId] ?: "Esperando"}"
+                    setTextColor(if (on) 0xFF2E7D32.toInt() else 0xFFC62828.toInt())
                     textSize = 14f
-                    alpha = 0.8f
                 })
-                addView(Button(this@MainActivity).apply {
-                    text = "Quitar"
-                    setOnClickListener { confirmForget(p) }
-                })
+                // Cada PC tiene su menú: actividad, acciones y quitar (todo con huella).
+                isClickable = true
+                setOnClickListener { HostActivity.open(this@MainActivity, p.hostId) }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad / 2 })
         }
         log.text = Hub.log().ifEmpty { "Sin actividad." }
-    }
-
-    private fun confirmForget(p: Pairing) {
-        AlertDialog.Builder(this)
-            .setTitle("¿Quitar «${p.hostName}»?")
-            .setMessage("Se borrarán las claves de este móvil para ese PC. Ese PC volverá a pedirte la contraseña hasta que vuelvas a vincularlo. Quítalo también en la app del PC.")
-            .setPositiveButton("Quitar") { _, _ ->
-                Store.remove(this, p.hostId)
-                Keys.deleteSlot(p.slot)
-                Hub.note("Quitado ${p.hostName}")
-                LinkService.sync(this)
-                render()
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
     }
 
     // ---------------------------------------------------------------- emparejamiento

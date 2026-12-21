@@ -28,25 +28,76 @@ object Hub {
 
     val pending = ConcurrentHashMap<String, Pending>()
 
-    private val lines = ArrayDeque<String>()
+    /** Nota de actividad; `hostId` la asocia a un PC (para el menú de ese PC). */
+    private data class Line(val text: String, val hostId: String?)
+
+    private val lines = ArrayDeque<Line>()
     private val listeners = mutableSetOf<() -> Unit>()
     private val main = Handler(Looper.getMainLooper())
+
+    /** Actividad que el PC envía de este móvil (texto ya formateado), por host_id. */
+    val remoteActivity = ConcurrentHashMap<String, String>()
+
+    /**
+     * Mensajes de acciones (reto y resultado) para la pantalla de un PC, si está abierta.
+     * Se llama en el hilo principal.
+     */
+    @Volatile var actionListener: ((hostId: String, msg: JSONObject) -> Unit)? = null
 
     fun setStatus(hostId: String, s: String) {
         statuses[hostId] = s
         changed()
     }
 
-    fun note(msg: String) {
+    fun note(msg: String, hostId: String? = null) {
         val t = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
         synchronized(lines) {
-            lines.addFirst("$t  $msg")
-            while (lines.size > 80) lines.removeLast()
+            lines.addFirst(Line("$t  $msg", hostId))
+            while (lines.size > 200) lines.removeLast()
         }
         changed()
     }
 
-    fun log(): String = synchronized(lines) { lines.joinToString("\n") }
+    /** Todas las notas, o solo las de un PC. */
+    fun log(hostId: String? = null): String = synchronized(lines) {
+        lines.filter { hostId == null || it.hostId == hostId }.joinToString("\n") { it.text }
+    }
+
+    fun onAction(hostId: String, msg: JSONObject) = main.post { actionListener?.invoke(hostId, msg) }
+
+    /** Actividad del PC recibida: se guarda formateada para mostrarla. */
+    fun setActivity(hostId: String, entries: org.json.JSONArray) {
+        val f = SimpleDateFormat("dd/MM HH:mm", Locale.ROOT)
+        remoteActivity[hostId] = (0 until entries.length()).joinToString("\n") { i ->
+            val e = entries.getJSONObject(i)
+            val d = e.optString("detail").takeIf { it.isNotBlank() && it != "null" }?.let { " · $it" } ?: ""
+            "${f.format(Date(e.getLong("ts") * 1000))}  ${eventLabel(e.getString("event"))}$d"
+        }
+        changed()
+    }
+
+    /** Nombre legible de un evento del registro del PC. */
+    fun eventLabel(ev: String): String = when (ev) {
+        "request_created" -> "Solicitud de acceso"
+        "request_approved", "approved" -> "Acceso aprobado"
+        "request_denied", "denied" -> "Acceso rechazado"
+        "request_expired" -> "Solicitud caducada"
+        "request_no_device" -> "Solicitud sin móvil conectado"
+        "device_paired" -> "Móvil vinculado"
+        "device_connected" -> "Móvil conectado"
+        "device_revoked" -> "Móvil quitado"
+        "login_failed" -> "Conexión rechazada"
+        "update_sent" -> "Actualización enviada al móvil"
+        "action_requested" -> "Acción pedida"
+        "action_rejected" -> "Acción rechazada"
+        "action_lock" -> "Pantalla bloqueada desde el móvil"
+        "action_logout" -> "Sesión cerrada desde el móvil"
+        "action_reboot" -> "Reinicio desde el móvil"
+        "action_poweroff" -> "Apagado desde el móvil"
+        "action_unpair" -> "Móvil quitado desde el móvil"
+        "token_redeemed" -> "Entrada con el móvil"
+        else -> ev
+    }
 
     fun listen(l: () -> Unit) = main.post { listeners += l }
     fun unlisten(l: () -> Unit) = main.post { listeners -= l }

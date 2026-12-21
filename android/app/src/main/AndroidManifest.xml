@@ -71,6 +71,7 @@
         </service>
 
         <activity android:name=".UpdateActivity" android:exported="false" />
+        <activity android:name=".HostActivity" android:exported="false" />
 
         <receiver android:name=".DenyReceiver" android:exported="false" />
         <receiver android:name=".InstallReceiver" android:exported="false" />
