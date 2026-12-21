@@ -402,7 +402,7 @@ fn load_or_create_tls(c: &rusqlite::Connection) -> Result<(rustls::ServerConfig,
         _ => {
             let ck = rcgen::generate_simple_self_signed(vec![TLS_SERVER_NAME.to_string()])?;
             let cert = ck.cert.der().to_vec();
-            let key = ck.key_pair.serialize_der();
+            let key = ck.signing_key.serialize_der();
             db::meta_set(c, "tls_cert", &hex::encode(&cert))?;
             db::meta_set(c, "tls_key", &hex::encode(&key))?;
             db::audit(c, "tls_cert_created", None, None, None, &cert_pin(&cert))?;

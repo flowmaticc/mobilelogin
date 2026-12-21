@@ -50,7 +50,7 @@ Hallazgos de dos revisiones estáticas externas (ML-xx), comprobados contra el c
 | F.3 | Baja | Un pánico con un mutex tomado dejaba inservible el servicio sin cerrarlo (37 `lock().unwrap()`) | Los bloqueos se recuperan tras un pánico | Tests |
 | — | Baja (uso) | Al vincular, cualquier error decía «comprueba la Wi-Fi»; el PC cortaba a los 30 s si se tardaba en poner la huella | Mensajes según la causa, aviso previo si no hay huella registrada y 90 s de plazo | — |
 
-Revisado sin cambios: consultas SQL siempre con parámetros; validación coherente de nombres de usuario en PAM y en el servicio; las transferencias de la APK no tienen desplazamientos (ML-09 no aplica); mDNS solo sirve para descubrir, y la identidad la da el certificado fijado (ML-15). `cargo audit` señala dos avisos que no afectan (justificados en `.cargo/audit.toml`).
+Revisado sin cambios: consultas SQL siempre con parámetros; validación coherente de nombres de usuario en PAM y en el servicio; las transferencias de la APK no tienen desplazamientos (ML-09 no aplica); mDNS solo sirve para descubrir, y la identidad la da el certificado fijado (ML-15). `cargo audit` no señala ningún aviso desde que se actualizaron las dependencias (p256 0.14, rusqlite 0.44).
 
 ## Revisado sin hallazgos
 

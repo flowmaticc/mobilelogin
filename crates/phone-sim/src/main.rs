@@ -10,7 +10,6 @@ use clap::{Parser, Subcommand, ValueEnum};
 use futures::{SinkExt, StreamExt};
 use mobilelogin_proto::*;
 use p256::ecdsa::SigningKey;
-use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
@@ -220,8 +219,8 @@ async fn pair(path: &Path, payload: &str, name: &str) -> Result<()> {
     if host_id != p.host_id {
         bail!("el equipo que responde no es el del QR");
     }
-    let auth_sk = SigningKey::random(&mut OsRng);
-    let conn_sk = SigningKey::random(&mut OsRng);
+    let auth_sk = random_signing_key();
+    let conn_sk = random_signing_key();
     let auth_pub = public_key_b64(&auth_sk);
     let conn_pub = public_key_b64(&conn_sk);
     let msg = pair_message(&host_id, &nonce, &p.secret, &auth_pub, &conn_pub);

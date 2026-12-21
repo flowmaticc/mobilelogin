@@ -45,6 +45,17 @@ fn random_bytes(n: usize) -> Vec<u8> {
     b
 }
 
+/// Clave P-256 nueva con el generador del sistema (para el simulador y las pruebas: en el
+/// móvil real las claves las crea Android Keystore).
+pub fn random_signing_key() -> SigningKey {
+    loop {
+        // Casi todos los valores de 32 bytes son claves válidas; los demás se descartan.
+        if let Ok(k) = SigningKey::from_slice(&random_bytes(32)) {
+            return k;
+        }
+    }
+}
+
 pub fn random_hex(n: usize) -> String {
     hex::encode(random_bytes(n))
 }
@@ -426,7 +437,7 @@ mod tests {
 
     #[test]
     fn firma_valida_se_acepta() {
-        let k = SigningKey::random(&mut OsRng);
+        let k = random_signing_key();
         let c = challenge();
         let sig = sign(&k, &c.signed_message(Decision::Approve));
         verify(&public_key_b64(&k), &c.signed_message(Decision::Approve), &sig).unwrap();
@@ -434,7 +445,7 @@ mod tests {
 
     #[test]
     fn firma_no_sirve_para_otra_decision_ni_otro_usuario_ni_otra_solicitud() {
-        let k = SigningKey::random(&mut OsRng);
+        let k = random_signing_key();
         let pk = public_key_b64(&k);
         let c = challenge();
         let sig = sign(&k, &c.signed_message(Decision::Deny));
@@ -450,8 +461,8 @@ mod tests {
 
     #[test]
     fn firma_de_otra_clave_se_rechaza() {
-        let k1 = SigningKey::random(&mut OsRng);
-        let k2 = SigningKey::random(&mut OsRng);
+        let k1 = random_signing_key();
+        let k2 = random_signing_key();
         let c = challenge();
         let sig = sign(&k2, &c.signed_message(Decision::Approve));
         assert!(verify(&public_key_b64(&k1), &c.signed_message(Decision::Approve), &sig).is_err());
