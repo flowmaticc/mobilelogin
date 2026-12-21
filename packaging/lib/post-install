@@ -1,0 +1,20 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Tras instalar o actualizar MobileLogin (lo llaman el .deb y el .rpm).
+systemctl daemon-reload || true
+# Política de D-Bus del ayudante de GNOME.
+busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || true
+# mdns y credentials solo arrancan si hay avahi y GDM (ver sus Condition*): en un servidor
+# quedan inactivos sin error.
+systemctl enable mobilelogind mobilelogin-mdns mobilelogin-credentials >/dev/null 2>&1 || true
+# Actualizaciones automáticas (se desactivan con AUTO_UPDATE=no en /etc/mobilelogin/update.conf).
+systemctl enable --now mobilelogin-update.timer >/dev/null 2>&1 || true
+systemctl restart mobilelogind || true
+systemctl restart mobilelogin-mdns mobilelogin-credentials >/dev/null 2>&1 || true
+# Cortafuegos (ufw o firewalld, si está activo): solo para la red local.
+/usr/sbin/mobilelogin-firewall on || true
+# En una actualización se renuevan los sitios donde estaba activo el móvil.
+/usr/sbin/mobilelogin-gdm status-all 2>/dev/null | while read -r site state; do
+  if [ "$state" = on ] || [ "$state" = strict ]; then /usr/sbin/mobilelogin-gdm "$state" "$site" >/dev/null 2>&1 || true; fi
+done
+exit 0

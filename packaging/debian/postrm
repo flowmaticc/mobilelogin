@@ -4,7 +4,7 @@ set -e
 if [ "$1" = purge ]; then
     # Borra los móviles vinculados, la auditoría y el certificado del equipo.
     rm -rf /var/lib/mobilelogin
-    rm -f /etc/pam.d/gdm-password.orig-mobilelogin
+    rm -f /etc/pam.d/*.orig-mobilelogin
 fi
 systemctl daemon-reload >/dev/null 2>&1 || true
 exit 0

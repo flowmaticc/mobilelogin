@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Antes de desinstalar (no en una actualización): todo vuelve a como estaba.
+# GDM, sudo, polkit y ssh vuelven exactamente a sus ficheros originales.
+/usr/sbin/mobilelogin-gdm off all >/dev/null 2>&1 || true
+# Solo las reglas de cortafuegos de MobileLogin (las del usuario no se tocan).
+/usr/sbin/mobilelogin-firewall off >/dev/null 2>&1 || true
+systemctl disable --now mobilelogin-update.timer mobilelogin-credentials mobilelogin-mdns mobilelogind >/dev/null 2>&1 || true
+exit 0

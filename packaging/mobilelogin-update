@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Actualizador automático de MobileLogin (lo ejecuta el temporizador mobilelogin-update.timer).
 # Consulta la última versión publicada en GitHub; si es más nueva que la instalada, descarga
-# el .deb, el SHA256SUMS y su firma; solo instala si la firma es de la clave de MobileLogin
+# el paquete (.deb o .rpm), el SHA256SUMS y su firma; solo instala si la firma es de la clave de MobileLogin
 # que trae el paquete instalado (la privada no está en GitHub) y el SHA-256 coincide.
 # El paquete del PC lleva dentro la app de Android: tras actualizar, el PC se la ofrece al móvil.
 #   Desactivar: AUTO_UPDATE=no en /etc/mobilelogin/update.conf
@@ -15,29 +15,47 @@ set -euo pipefail
 # descargada del mismo sitio que el paquete no demostraría nada.
 PUBKEY=/usr/share/mobilelogin/clave-actualizaciones.pem
 
-# El paquete tiene que ser exactamente mobilelogin en la versión anunciada.
-verify_deb() {
-  [[ "$(dpkg-deb --show --showformat='${Package} ${Version}' "$1")" == "mobilelogin $2" ]]
+# Formato del paquete instalado: .deb (Debian/Ubuntu) o .rpm (Fedora/RHEL/openSUSE).
+pkg_kind() {
+  if command -v dpkg-query >/dev/null && dpkg-query -W mobilelogin >/dev/null 2>&1; then echo deb
+  elif command -v rpm >/dev/null && rpm -q mobilelogin >/dev/null 2>&1; then echo rpm
+  elif command -v dpkg >/dev/null; then echo deb
+  else echo rpm; fi
 }
-# Firma Ed25519 de SHA256SUMS y suma del .deb, en este orden: no se mira el SHA256SUMS hasta
-# saber que lo firmó la clave de MobileLogin. Falla (sin instalar) si falta algo.
+# Nombre fijo del paquete en cada publicación.
+pkg_name() {
+  case "$(pkg_kind)" in
+    deb) echo "mobilelogin_$(dpkg --print-architecture).deb" ;;
+    rpm) echo "mobilelogin_$(uname -m).rpm" ;;
+  esac
+}
+# El paquete tiene que ser exactamente mobilelogin en la versión anunciada.
+verify_pkg() {
+  case "$1" in
+    *.deb) [[ "$(dpkg-deb --show --showformat='${Package} ${Version}' "$1")" == "mobilelogin $2" ]] ;;
+    *.rpm) [[ "$(rpm -qp --qf '%{NAME} %{VERSION}' "$1" 2>/dev/null)" == "mobilelogin $2" ]] ;;
+    *) return 1 ;;
+  esac
+}
+# Firma Ed25519 de SHA256SUMS y suma del paquete, en este orden: no se mira el SHA256SUMS
+# hasta saber que lo firmó la clave de MobileLogin. Falla (sin instalar) si falta algo.
 check_signed() {
-  local dir="$1" key="$2" deb="mobilelogin_${3}.deb"
+  local dir="$1" key="$2" pkg="$3"
   [[ -s "$key" ]] || { echo "Falta la clave pública $key" >&2; return 1; }
-  [[ -s "$dir/SHA256SUMS" && -s "$dir/SHA256SUMS.sig" && -s "$dir/$deb" ]] \
+  [[ -s "$dir/SHA256SUMS" && -s "$dir/SHA256SUMS.sig" && -s "$dir/$pkg" ]] \
     || { echo "Falta el SHA256SUMS, su firma o el paquete" >&2; return 1; }
   openssl pkeyutl -verify -pubin -inkey "$key" -rawin \
     -in "$dir/SHA256SUMS" -sigfile "$dir/SHA256SUMS.sig" >/dev/null 2>&1 \
     || { echo "La firma del SHA256SUMS no es válida" >&2; return 1; }
-  (cd "$dir" && grep -x "[0-9a-f]\{64\}  $deb" SHA256SUMS | sha256sum -c --quiet --status -) \
+  (cd "$dir" && grep -x "[0-9a-f]\{64\}  $pkg" SHA256SUMS | sha256sum -c --quiet --status -) \
     || { echo "El SHA-256 del paquete no coincide con el SHA256SUMS firmado" >&2; return 1; }
 }
 if [[ "${1:-}" == --check-signed ]]; then
-  check_signed "$2" "${3:-$PUBKEY}" "$(dpkg --print-architecture)" && echo "Firma y suma correctas" && exit 0
+  check_signed "$2" "${3:-$PUBKEY}" "${4:-$(pkg_name)}" && echo "Firma y suma correctas" && exit 0
   exit 1
 fi
 if [[ "${1:-}" == --verify ]]; then
-  verify_deb "$2" "$3" && echo "Paquete correcto: mobilelogin $3" && exit 0
+  verify_pkg "$2" "$3" && echo "Paquete correcto: mobilelogin $3" && exit 0
   echo "El paquete no es mobilelogin $3" >&2; exit 1
 fi
 
@@ -58,13 +76,20 @@ fi
 say "No se pudo comprobar si hay versiones nuevas (¿sin conexión a Internet?)" >/dev/null
 
 REPO="$(python3 -c 'import json; print(json.load(open("/usr/share/mobilelogin/project.json"))["repo"])')"
-ARCH="$(dpkg --print-architecture)"
-INSTALLED="$(dpkg-query -W -f='${Version}' mobilelogin)"
+KIND="$(pkg_kind)"
+PKG="$(pkg_name)"
+case "$KIND" in
+  deb) INSTALLED="$(dpkg-query -W -f='${Version}' mobilelogin)" ;;
+  rpm) INSTALLED="$(rpm -q --qf '%{VERSION}' mobilelogin)" ;;
+esac
 LATEST="$(curl -fsSL --max-time 30 -H 'Accept: application/vnd.github+json' \
   "https://api.github.com/repos/$REPO/releases/latest" \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')"
+[[ "$LATEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Versión publicada no reconocida"
 
-if ! dpkg --compare-versions "$LATEST" gt "$INSTALLED"; then
+# ¿LATEST es más nueva que la instalada? (comparación de versiones X.Y.Z)
+newer() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" == "$1" ]]; }
+if ! newer "$LATEST" "$INSTALLED"; then
   say "MobileLogin está al día ($INSTALLED)"
   exit 0
 fi
@@ -73,16 +98,24 @@ say "Actualizando MobileLogin $INSTALLED → $LATEST"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 BASE="https://github.com/$REPO/releases/download/v$LATEST"
-curl -fsSL --max-time 300 -o "$TMP/mobilelogin_${ARCH}.deb" "$BASE/mobilelogin_${ARCH}.deb"
+curl -fsSL --max-time 300 -o "$TMP/$PKG" "$BASE/$PKG"
 curl -fsSL --max-time 30 -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS"
 curl -fsSL --max-time 30 -o "$TMP/SHA256SUMS.sig" "$BASE/SHA256SUMS.sig" \
   || fail "La versión $LATEST no está firmada; no se instala"
-check_signed "$TMP" "$PUBKEY" "$ARCH" \
+check_signed "$TMP" "$PUBKEY" "$PKG" \
   || fail "La versión $LATEST no supera la comprobación de firma; no se instala"
-verify_deb "$TMP/mobilelogin_${ARCH}.deb" "$LATEST" \
+verify_pkg "$TMP/$PKG" "$LATEST" \
   || fail "El paquete descargado no es mobilelogin $LATEST; no se instala"
 say "Instalando MobileLogin $LATEST…" >/dev/null
 
-DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o DPkg::Lock::Timeout=600 \
-  -o Dpkg::Options::=--force-confold "$TMP/mobilelogin_${ARCH}.deb"
+case "$KIND" in
+  deb)
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o DPkg::Lock::Timeout=600 \
+      -o Dpkg::Options::=--force-confold "$TMP/$PKG" ;;
+  rpm)
+    # El paquete ya está verificado con la firma de MobileLogin (no lleva firma GPG de RPM).
+    if command -v dnf >/dev/null; then dnf install -y -q "$TMP/$PKG"
+    elif command -v zypper >/dev/null; then zypper --non-interactive install --allow-unsigned-rpm "$TMP/$PKG"
+    else rpm -U "$TMP/$PKG"; fi ;;
+esac
 say "MobileLogin actualizado a $LATEST"

@@ -26,15 +26,18 @@ jobs:
         with:
           name: apk
           path: apk
-      - run: sudo apt-get update -q && sudo apt-get install -y -q libpam0g-dev libsqlite3-dev
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libpam0g-dev libsqlite3-dev rpm
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # rama stable (2026-12-21)
-      - name: Paquete .deb
+      - name: Paquetes .deb y .rpm
         run: |
           set -a; . apk/apk-meta.env; set +a
           VERSION="${GITHUB_REF_NAME#v}" REPO="$GITHUB_REPOSITORY" APK=apk/MobileLogin.apk packaging/build-deb.sh
           cp target/mobilelogin_*_amd64.deb target/mobilelogin_amd64.deb
           # Lo mismo que comprobará el actualizador automático de los PC instalados.
           packaging/mobilelogin-update --verify target/mobilelogin_amd64.deb "${GITHUB_REF_NAME#v}"
+          VERSION="${GITHUB_REF_NAME#v}" REPO="$GITHUB_REPOSITORY" APK=apk/MobileLogin.apk packaging/build-rpm.sh
+          cp target/mobilelogin-*.x86_64.rpm target/mobilelogin_x86_64.rpm
+          packaging/mobilelogin-update --verify target/mobilelogin_x86_64.rpm "${GITHUB_REF_NAME#v}"
           # El instalador va también en la publicación, para poder verificarlo con la firma.
           cp install.sh target/install.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -42,6 +45,8 @@ jobs:
           name: deb
           path: |
             target/mobilelogin_*amd64.deb
+            target/mobilelogin*.x86_64.rpm
+            target/mobilelogin_x86_64.rpm
             target/install.sh
 
   apk:

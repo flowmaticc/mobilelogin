@@ -3,13 +3,17 @@ Description=MobileLogin: anuncia el equipo en la red local para que el móvil lo
 After=mobilelogind.service avahi-daemon.service
 Requires=mobilelogind.service
 Wants=avahi-daemon.service
+# Opcional: sin avahi (muchos servidores) el móvil usa la dirección del QR.
+ConditionPathExists=|/usr/sbin/avahi-daemon
+ConditionPathExists=|/usr/bin/avahi-daemon
 
 [Service]
+# Necesita python3-gi (PyGObject); si no está, el servicio no arranca, sin error.
+ExecCondition=/usr/bin/python3 -c "import gi"
 ExecStart=/usr/sbin/mobilelogin-mdns
 Restart=always
 RestartSec=5
-User=nobody
-Group=nogroup
+DynamicUser=yes
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
