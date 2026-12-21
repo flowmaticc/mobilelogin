@@ -84,6 +84,20 @@ struct State {
 
 // Orden de bloqueo para evitar interbloqueos: db → phones → waiters.
 
+/// Bloqueo que sobrevive a un pánico: si una tarea falla con el mutex tomado, los demás
+/// siguen usando los datos en vez de fallar todos a partir de entonces (el servicio no se
+/// cerraría, así que systemd tampoco lo reiniciaría). Los datos protegidos son mapas y la
+/// conexión SQLite, que siguen siendo coherentes aunque una operación se interrumpa.
+trait LockOk<T> {
+    fn lock_ok(&self) -> std::sync::MutexGuard<'_, T>;
+}
+
+impl<T> LockOk<T> for Mutex<T> {
+    fn lock_ok(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 async fn send_json<S, T>(sink: &mut S, msg: &T) -> Result<()>
 where
     S: Sink<String, Error = LinesCodecError> + Unpin,
@@ -163,7 +177,7 @@ fn pair_device(
         attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?, &signers)?
     };
 
-    let db = st.db.lock().unwrap();
+    let db = st.db.lock_ok();
     let user = db::take_pairing(&db, &sha256_hex(secret))?
         .ok_or_else(|| anyhow!("código de emparejamiento no válido, ya usado o caducado"))?;
     let id = random_hex(8);
@@ -203,7 +217,7 @@ where
 }
 
 fn login(st: &State, nonce: &str, device_id: &str, proof: &str) -> Result<String> {
-    let db = st.db.lock().unwrap();
+    let db = st.db.lock_ok();
     let d = db::get_device(&db, device_id)?.ok_or_else(|| anyhow!("dispositivo desconocido"))?;
     ensure!(!d.revoked, "dispositivo revocado");
     verify(&d.conn_pubkey, &conn_message(&st.host_id, nonce), proof).context("prueba de conexión no válida")?;
@@ -219,7 +233,7 @@ fn handle_decision(
     signature: &str,
 ) -> Result<()> {
     let outcome = {
-        let db = st.db.lock().unwrap();
+        let db = st.db.lock_ok();
         let r = (|| -> Result<Outcome> {
             // El mensaje firmado se reconstruye desde la base de datos, nunca desde el móvil.
             let (ch, state) = db::get_request(&db, request_id)?.ok_or_else(|| anyhow!("solicitud desconocida"))?;
@@ -266,15 +280,15 @@ fn handle_decision(
     };
     // Los demás móviles del usuario ya no necesitan mostrar el aviso.
     {
-        let db = st.db.lock().unwrap();
+        let db = st.db.lock_ok();
         if let Some((ch, _)) = db::get_request(&db, request_id)? {
-            let phones = st.phones.lock().unwrap();
+            let phones = st.phones.lock_ok();
             for (_, p) in phones.iter().filter(|(id, p)| p.user == ch.user && id.as_str() != device_id) {
                 let _ = p.tx.send(ToPhone::Cancel { request_id: request_id.to_string() });
             }
         }
     }
-    let waiter = st.waiters.lock().unwrap().remove(request_id);
+    let waiter = st.waiters.lock_ok().remove(request_id);
     match waiter {
         Some(w) => {
             let _ = w.send(outcome);
@@ -293,13 +307,13 @@ const TOKEN_TTL: i64 = 30;
 fn issue_token(st: &State, request_id: &str) -> Result<()> {
     let token = random_b64(32);
     let user = {
-        let db = st.db.lock().unwrap();
+        let db = st.db.lock_ok();
         let (ch, _) = db::get_request(&db, request_id)?.ok_or_else(|| anyhow!("solicitud desconocida"))?;
         db::insert_token(&db, &sha256_hex(&token), &ch.user, request_id, now() + TOKEN_TTL)?;
         db::audit(&db, "token_issued", Some(&ch.user), None, Some(request_id), "")?;
         ch.user
     };
-    let mut watchers = st.token_watchers.lock().unwrap();
+    let mut watchers = st.token_watchers.lock_ok();
     watchers.retain(|w| w.send(CtlResponse::Token { token: token.clone(), user: user.clone() }).is_ok());
     if watchers.is_empty() {
         eprintln!("aviso: aprobación sin ayudante de credenciales conectado; el token no llega a GNOME");
@@ -312,12 +326,12 @@ fn issue_token(st: &State, request_id: &str) -> Result<()> {
 fn notify(st: &State, user: &str, service: &str, timeout_s: u64) -> Result<CtlResponse> {
     ensure!(user_exists(user), "el usuario «{user}» no existe");
     let timeout_s = timeout_s.clamp(10, 300) as i64;
-    let db = st.db.lock().unwrap();
+    let db = st.db.lock_ok();
     let has_device = db::list_devices(&db)?.iter().any(|d| d.user == user && d.revoked_at.is_none());
     if !has_device {
         return Ok(CtlResponse::Result { outcome: Outcome::NoDevice, detail: "sin móviles vinculados".into() });
     }
-    let phones = st.phones.lock().unwrap();
+    let phones = st.phones.lock_ok();
     let targets: Vec<_> = phones
         .iter()
         .filter(|(id, p)| p.user == user && db::device_active(&db, id).unwrap_or(false))
@@ -351,7 +365,7 @@ fn notify(st: &State, user: &str, service: &str, timeout_s: u64) -> Result<CtlRe
 }
 
 fn redeem(st: &State, token: &str) -> Result<CtlResponse> {
-    let db = st.db.lock().unwrap();
+    let db = st.db.lock_ok();
     let (user, request_id) =
         db::redeem_token(&db, &sha256_hex(token))?.ok_or_else(|| anyhow!("token no válido, usado o caducado"))?;
     ensure!(db::consume(&db, &request_id)?, "la aprobación ya se había usado");
@@ -360,11 +374,11 @@ fn redeem(st: &State, token: &str) -> Result<CtlResponse> {
 }
 
 fn cancel(st: &State, user: &str) -> Result<CtlResponse> {
-    let db = st.db.lock().unwrap();
+    let db = st.db.lock_ok();
     let ids = db::cancel_pending_for_user(&db, user)?;
     if !ids.is_empty() {
         db::audit(&db, "request_cancelled", Some(user), None, None, &format!("{} solicitud(es)", ids.len()))?;
-        let phones = st.phones.lock().unwrap();
+        let phones = st.phones.lock_ok();
         for p in phones.values().filter(|p| p.user == user) {
             for id in &ids {
                 let _ = p.tx.send(ToPhone::Cancel { request_id: id.clone() });
@@ -419,7 +433,10 @@ where
     )
     .await?;
 
-    let first: FromPhone = match tokio::time::timeout(Duration::from_secs(30), recv_json(&mut fr)).await {
+    // Al vincular, entre el saludo y el primer mensaje el móvil crea sus claves y pide la
+    // huella: se dan 90 s. Un cliente que no envía nada solo ocupa una de las plazas de
+    // móviles (no las del socket de control que usa PAM).
+    let first: FromPhone = match tokio::time::timeout(Duration::from_secs(90), recv_json(&mut fr)).await {
         Ok(r) => match r? {
             Some(m) => m,
             None => return Ok(()),
@@ -448,7 +465,7 @@ where
             ) {
                 Ok((device_id, user)) => ToPhone::Paired { device_id, user },
                 Err(e) => {
-                    let db = st.db.lock().unwrap();
+                    let db = st.db.lock_ok();
                     db::audit(&db, "pair_failed", None, None, None, &format!("{peer}: {e:#}"))?;
                     ToPhone::Error { message: format!("{e:#}") }
                 }
@@ -459,7 +476,7 @@ where
         FromPhone::Login { device_id, proof, app_version_code, app_version_name } => match login(&st, &nonce, &device_id, &proof) {
             Ok(user) => {
                 if let Some(v) = &app_version_name {
-                    let db = st.db.lock().unwrap();
+                    let db = st.db.lock_ok();
                     db::set_app_version(&db, &device_id, v)?;
                 }
                 // Si el PC trae una app más nueva, se le ofrece al móvil.
@@ -477,7 +494,7 @@ where
             }
             Err(e) => {
                 {
-                    let db = st.db.lock().unwrap();
+                    let db = st.db.lock_ok();
                     db::audit(&db, "login_failed", None, Some(&device_id), None, &format!("{peer}: {e:#}"))?;
                 }
                 send_json(&mut fr, &ToPhone::Error { message: format!("{e:#}") }).await?;
@@ -498,14 +515,14 @@ where
     let conn = st.next_conn.fetch_add(1, Ordering::Relaxed);
     // Solicitudes que llegaron mientras el móvil no estaba conectado (p. ej., al arrancar el PC).
     let waiting = {
-        let db = st.db.lock().unwrap();
+        let db = st.db.lock_ok();
         db::pending_for_user(&db, &user)?
     };
     for ch in waiting {
         let code = ch.display_code();
         let _ = tx.send(ToPhone::AuthRequest { challenge: ch, host_name: st.host_name.clone(), code });
     }
-    st.phones.lock().unwrap().insert(device_id.clone(), Phone { user, tx, conn });
+    st.phones.lock_ok().insert(device_id.clone(), Phone { user, tx, conn });
 
     let result = async {
         loop {
@@ -527,7 +544,7 @@ where
                     Some(FromPhone::Ping) => send_json(&mut fr, &ToPhone::Pong).await?,
                     Some(FromPhone::GetUpdate) => {
                         {
-                            let db = st.db.lock().unwrap();
+                            let db = st.db.lock_ok();
                             db::audit(&db, "update_sent", None, Some(&device_id), None, "")?;
                         }
                         send_update(&st, &mut fr).await?
@@ -540,7 +557,7 @@ where
     }
     .await;
 
-    let mut phones = st.phones.lock().unwrap();
+    let mut phones = st.phones.lock_ok();
     if phones.get(&device_id).map(|p| p.conn) == Some(conn) {
         phones.remove(&device_id);
     }
@@ -572,7 +589,7 @@ fn advertised_addr(st: &State) -> String {
 fn pair_start(st: &State, user: &str, addr: Option<String>) -> Result<CtlResponse> {
     ensure!(user_exists(user), "el usuario «{user}» no existe en este sistema");
     let secret = random_b64(32);
-    let db = st.db.lock().unwrap();
+    let db = st.db.lock_ok();
     db::insert_pairing(&db, &sha256_hex(&secret), user, now() + PAIRING_TTL)?;
     db::audit(&db, "pairing_started", Some(user), None, None, "")?;
     Ok(CtlResponse::Pairing {
@@ -590,11 +607,11 @@ fn pair_start(st: &State, user: &str, addr: Option<String>) -> Result<CtlRespons
 }
 
 fn revoke(st: &State, device_id: &str) -> Result<CtlResponse> {
-    let db = st.db.lock().unwrap();
+    let db = st.db.lock_ok();
     ensure!(db::revoke(&db, device_id)?, "dispositivo desconocido o ya revocado");
     db::audit(&db, "device_revoked", None, Some(device_id), None, "")?;
     // Soltar el canal cierra la conexión abierta de ese móvil.
-    st.phones.lock().unwrap().remove(device_id);
+    st.phones.lock_ok().remove(device_id);
     Ok(CtlResponse::Revoked { device_id: device_id.to_string() })
 }
 
@@ -616,10 +633,10 @@ where
     let code = ch.display_code();
 
     let targets: Vec<mpsc::UnboundedSender<ToPhone>> = {
-        let db = st.db.lock().unwrap();
+        let db = st.db.lock_ok();
         db::insert_request(&db, &ch)?;
         db::audit(&db, "request_created", Some(&user), None, Some(&ch.request_id), &ch.service)?;
-        let phones = st.phones.lock().unwrap();
+        let phones = st.phones.lock_ok();
         phones
             .iter()
             .filter(|(id, p)| p.user == user && db::device_active(&db, id).unwrap_or(false))
@@ -629,7 +646,7 @@ where
 
     if targets.is_empty() {
         {
-            let db = st.db.lock().unwrap();
+            let db = st.db.lock_ok();
             db::finish_if_pending(&db, &ch.request_id, "no_device")?;
             db::audit(&db, "request_no_device", Some(&user), None, Some(&ch.request_id), "")?;
         }
@@ -644,7 +661,7 @@ where
     }
 
     let (wtx, wrx) = oneshot::channel();
-    st.waiters.lock().unwrap().insert(ch.request_id.clone(), wtx);
+    st.waiters.lock_ok().insert(ch.request_id.clone(), wtx);
     let sent = targets
         .iter()
         .filter(|tx| {
@@ -656,7 +673,7 @@ where
 
     let (outcome, detail) = match tokio::time::timeout(Duration::from_secs(timeout_s), wrx).await {
         Ok(Ok(Outcome::Approved)) => {
-            let db = st.db.lock().unwrap();
+            let db = st.db.lock_ok();
             if db::consume(&db, &ch.request_id)? {
                 db::audit(&db, "request_consumed", Some(&user), None, Some(&ch.request_id), "")?;
                 (Outcome::Approved, "aprobada con la huella en el móvil".to_string())
@@ -667,8 +684,8 @@ where
         Ok(Ok(Outcome::Denied)) => (Outcome::Denied, "rechazada en el móvil".to_string()),
         Ok(Ok(o)) => (o, String::new()),
         _ => {
-            st.waiters.lock().unwrap().remove(&ch.request_id);
-            let db = st.db.lock().unwrap();
+            st.waiters.lock_ok().remove(&ch.request_id);
+            let db = st.db.lock_ok();
             db::finish_if_pending(&db, &ch.request_id, "expired")?;
             db::audit(&db, "request_expired", Some(&user), None, Some(&ch.request_id), "")?;
             (Outcome::Expired, "nadie respondió a tiempo".to_string())
@@ -723,7 +740,7 @@ struct CtlPermit {
 impl Drop for CtlPermit {
     fn drop(&mut self) {
         if let Some((uid, map)) = self.uid_slot.take() {
-            let mut m = map.lock().unwrap_or_else(|e| e.into_inner());
+            let mut m = map.lock_ok();
             if let Some(n) = m.get_mut(&uid) {
                 *n -= 1;
                 if *n == 0 {
@@ -750,7 +767,7 @@ impl CtlLimits {
             let slot = self.privileged.clone().try_acquire_owned().ok()?;
             return Some(CtlPermit { _slot: slot, uid_slot: None });
         }
-        let mut m = self.per_uid.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = self.per_uid.lock_ok();
         let n = m.entry(uid).or_insert(0);
         if *n >= self.per_uid_max {
             return None;
@@ -810,7 +827,7 @@ async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
         (CtlRequest::PairStart { user, addr }, None) => pair_start(&st, &user, addr),
         (CtlRequest::Revoke { device_id }, who) => {
             let owner = {
-                let db = st.db.lock().unwrap();
+                let db = st.db.lock_ok();
                 db::get_device(&db, &device_id)?.map(|d| d.user)
             };
             match (who, owner) {
@@ -823,7 +840,7 @@ async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
         (CtlRequest::Cancel { user }, None) => cancel(&st, &user),
         (CtlRequest::WatchTokens, None) => {
             let (tx, mut rx) = mpsc::unbounded_channel();
-            st.token_watchers.lock().unwrap().push(tx);
+            st.token_watchers.lock_ok().push(tx);
             while let Some(m) = rx.recv().await {
                 send_json(&mut fr, &m).await?;
             }
@@ -839,7 +856,7 @@ async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
             port: st.listen.port(),
         }),
         (CtlRequest::Devices, who) => {
-            let db = st.db.lock().unwrap();
+            let db = st.db.lock_ok();
             db::list_devices(&db).map(|mut devices| {
                 if let Some(u) = who {
                     devices.retain(|d| d.user == u);
@@ -848,7 +865,7 @@ async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
             })
         }
         (CtlRequest::Audit { limit }, who) => {
-            let db = st.db.lock().unwrap();
+            let db = st.db.lock_ok();
             let entries = db::list_audit(&db, limit.min(1000));
             match (entries, who) {
                 (Ok(mut entries), Some(u)) => {
@@ -912,7 +929,7 @@ async fn main() -> Result<()> {
         my_uid,
     });
     {
-        let db = st.db.lock().unwrap();
+        let db = st.db.lock_ok();
         db::audit(&db, "daemon_started", None, None, None, &args.listen.to_string())?;
     }
     eprintln!(
@@ -966,7 +983,7 @@ async fn main() -> Result<()> {
     tokio::spawn(async move {
         loop {
             {
-                let db = st_maint.db.lock().unwrap();
+                let db = st_maint.db.lock_ok();
                 match db::prune(&db) {
                     Ok(n) if n > 0 => eprintln!("mantenimiento: {n} registros antiguos eliminados"),
                     Ok(_) => {}
@@ -1035,7 +1052,7 @@ mod tests {
         assert!(l.try_admit(1000, false).is_none());
         drop(p);
         assert!(l.try_admit(1000, false).is_some());
-        assert!(l.per_uid.lock().unwrap().is_empty(), "el contador se borra al liberar");
+        assert!(l.per_uid.lock_ok().is_empty(), "el contador se borra al liberar");
         let r = l.try_admit(0, true).unwrap();
         assert!(l.try_admit(0, true).is_none());
         drop(r);

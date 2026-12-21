@@ -1,6 +1,8 @@
-# Auditoría de seguridad y estabilidad — v0.2.1
+# Auditoría de seguridad y estabilidad — v0.2.8
 
-Fecha: 2026-12-20. Alcance: servicio del PC (`mobilelogind`), módulo PAM, ayudantes (`mobilelogin-gdm`, `mobilelogin-mdns`, `mobilelogin-credentials`), app de escritorio, app de Android, empaquetado y publicación.
+Revisión interna, no una auditoría externa independiente. Combina revisión del código, pruebas automáticas (CI: `cargo test`, `clippy`, `cargo audit`, `scripts/prueba-fase1.sh`, `scripts/prueba-firma.sh`) y pruebas manuales en una VM con Ubuntu 26.04 y en móviles reales (Pixel 10 con Android 17 y Samsung A7 con Android 10). La primera parte (0.2.1) es del 2026-12-20; la revisión complementaria (0.2.7–0.2.8) es del 2026-12-21.
+
+Primera revisión: 2026-12-20, versión 0.2.1. Alcance: servicio del PC (`mobilelogind`), módulo PAM, ayudantes (`mobilelogin-gdm`, `mobilelogin-mdns`, `mobilelogin-credentials`), app de escritorio, app de Android, empaquetado y publicación.
 
 ## Pruebas de robustez realizadas
 
@@ -21,7 +23,7 @@ Contra el servicio instalado en una máquina virtual, desde la red y como usuari
 
 | # | Gravedad | Hallazgo | Corrección |
 | --- | --- | --- | --- |
-| 1 | Media | Con los descriptores agotados, el bucle de aceptación giraba al 100 % y llenaba el registro (DoS desde la red local) | Límite de conexiones simultáneas (128 móviles, 256 de control), pausa de 200 ms ante errores de aceptación, registro limitado a 30 mensajes por minuto y `LimitNOFILE=4096` |
+| 1 | Media | Con los descriptores agotados, el bucle de aceptación giraba al 100 % y llenaba el registro (DoS desde la red local) | Límite de conexiones simultáneas (128 móviles; control: ver ML-16), pausa de 200 ms ante errores de aceptación, registro limitado a 30 mensajes por minuto y `LimitNOFILE=4096` |
 | 2 | Media | La atestación comprobaba el nombre del paquete de la app, pero no su firma: una app falsa con el mismo nombre en un móvil auténtico podía vincularse | Las versiones publicadas incluyen en el paquete del PC la huella del certificado de firma de la APK; el PC rechaza al vincular apps firmadas con otra clave |
 | 3 | Media | El `versionCode` de la app salía del contador de ejecuciones de GitHub: si se reiniciaba, las actualizaciones dejarían de instalarse | `versionCode` derivado de la versión (1.2.3 → 10203) |
 | 4 | Baja | Las tablas de solicitudes, tokens y auditoría crecían sin límite | Limpieza cada 6 horas (solicitudes y tokens de más de 30 días, auditoría de más de un año o por encima de 50.000 entradas) |
@@ -29,6 +31,26 @@ Contra el servicio instalado en una máquina virtual, desde la red y como usuari
 | 6 | Baja | Un nombre de dispositivo con caracteres de control o marcado (`<b>`, `&`) podía alterar la app de escritorio | Se rechazan caracteres de control y se escapa el texto en la interfaz |
 | 7 | Baja | Una descarga de actualización mayor de lo anunciado se seguía escribiendo | Se cancela si supera el tamaño anunciado (o 200 MB) |
 | 8 | Estabilidad | Con el servicio detenido, la app de escritorio solo lo indicaba | Botón «Arrancar» (pide la contraseña de administrador) que además explica la causa, por ejemplo un puerto ocupado |
+
+## Revisión complementaria (0.2.7 y 0.2.8)
+
+Hallazgos de dos revisiones estáticas externas (ML-xx), comprobados contra el código antes de corregir nada.
+
+| # | Gravedad real | Hallazgo | Corrección | Prueba |
+| --- | --- | --- | --- | --- |
+| ML-16 / ML-04 | Media | 256 conexiones al socket de control sin enviar nada bloqueaban las peticiones de root (PAM). La contraseña seguía funcionando, pero no la aprobación con el móvil. | 5 s para la primera petición; cupo propio para root; cupo compartido con tope de 8 por usuario sin privilegios | Reproducido en la VM: con la 0.2.6, root sin respuesta; con la 0.2.7, root atendido y las conexiones ociosas cerradas a los 5 s |
+| ML-05 | Baja (había mitigación) | El nombre de paquete de la atestación se buscaba como bytes sueltos | Análisis DER de `AttestationApplicationId`: un solo paquete, nombre exacto y firma oficial | Tests unitarios; vinculación real con el Pixel 10 aceptada |
+| ML-17 | Baja | La app aplicaba el límite de 64 KiB después de leer la línea entera | Límite durante la lectura, UTF-8 estricto y 30 s de plazo hasta el latido | A7 contra un PC falso: 200 KiB → cortado al instante; mensaje a medias → cortado a los 30 s |
+| ML-18 | Baja | El QR quedaba gastado al pulsar «Cancelar» | Se marca como usado solo cuando el PC confirma la vinculación | A7: cancelar y volver a escanear funciona |
+| ML-02 | Media | CI con `contents: write` global y acciones por etiqueta | Solo lectura salvo el trabajo que publica; acciones fijadas por SHA, con comprobación en el CI y Dependabot | CI |
+| — | Alta (estabilidad) | En Android 14+ la app se cerraba en bucle si el PC no respondía (búsqueda mDNS con un ejecutor ya cerrado) | Seguimientos anulados al terminar y avisos tardíos descartados | Pixel 10: sin cierres con un PC inalcanzable |
+| — | Baja (uso) | Con una VPN en el móvil (p. ej., un bloqueador por DNS) la app no llegaba al PC y no decía por qué | Aviso en la app y en la notificación | Pixel 10 |
+| ML-01 / ML-12 | Alta | Paquete y `SHA256SUMS` del mismo origen: una cuenta de GitHub comprometida podía instalar código como root en todos los PC | Firma Ed25519 de `SHA256SUMS` con una clave fuera de GitHub; el actualizador y el instalador la exigen; publicación como borrador hasta firmar ([firma-actualizaciones.md](firma-actualizaciones.md)) | `scripts/prueba-firma.sh` (14 casos) |
+| ML-13 | Refuerzo | El módulo PAM no comprobaba quién atendía el socket | Exige que el servicio sea root (`SO_PEERCRED`) en la ruta del sistema | Compila sin avisos; pruebas de extremo a extremo |
+| F.3 | Baja | Un pánico con un mutex tomado dejaba inservible el servicio sin cerrarlo (37 `lock().unwrap()`) | Los bloqueos se recuperan tras un pánico | Tests |
+| — | Baja (uso) | Al vincular, cualquier error decía «comprueba la Wi-Fi»; el PC cortaba a los 30 s si se tardaba en poner la huella | Mensajes según la causa, aviso previo si no hay huella registrada y 90 s de plazo | — |
+
+Revisado sin cambios: consultas SQL siempre con parámetros; validación coherente de nombres de usuario en PAM y en el servicio; las transferencias de la APK no tienen desplazamientos (ML-09 no aplica); mDNS solo sirve para descubrir, y la identidad la da el certificado fijado (ML-15). `cargo audit` señala dos avisos que no afectan (justificados en `.cargo/audit.toml`).
 
 ## Revisado sin hallazgos
 
@@ -44,8 +66,10 @@ Contra el servicio instalado en una máquina virtual, desde la red y como usuari
 
 - **Fatiga de aprobación:** alguien frente al PC puede insistir en pedir accesos. Lo mitigan el código de 6 cifras visible en ambas pantallas y que los avisos repetidos se agrupan durante 20 s.
 - **Root en el PC** puede saltarse PAM, como con cualquier método de inicio de sesión.
-- **Revocación de atestaciones:** no se consulta la lista de Google, porque requiere Internet.
+- **Revocación de atestaciones:** no se consulta la lista de Google, porque requiere Internet. La atestación prueba el hardware y la app al vincular, no que un móvil siga siendo de fiar después: si se pierde, hay que quitarlo desde el PC. Robar el móvil no basta para aprobar, porque cada aprobación exige la huella.
+- **Móvil comprometido a fondo:** un fallo en el TEE o en la biometría del fabricante queda fuera del alcance de la app. Desbloquear el bootloader para rootear borra las claves, y la atestación rechaza móviles con el bootloader desbloqueado.
 - **Cortafuegos:** si `ufw` está activo, el puerto 47200 se abre para cualquier red a la que se conecte el equipo. El servicio exige TLS y autenticación, pero en redes públicas conviene desactivar el login con el móvil o limitar el puerto a la red de casa.
-- **Instalador:** comprueba la SHA-256 del paquete publicado contra el `SHA256SUMS` de la misma publicación. Protege frente a descargas corruptas, no frente a una cuenta de GitHub comprometida. Pendiente: firmar las publicaciones con GPG o un repositorio APT firmado.
+- **Instalador:** `curl … | bash` ejecuta el script antes de comprobar nada. El script verifica la firma del paquete, pero no la suya propia. La instalación verificada del README sí lo comprueba todo. La primera vez, la clave pública sale del mismo repositorio (ver [firma-actualizaciones.md](firma-actualizaciones.md), «Límites»).
+- **Cadena de suministro antes de firmar:** la firma no protege frente a código malicioso que entre en el código o en una dependencia antes de compilar. Lo mitigan los permisos mínimos del CI, las acciones fijadas por SHA, `cargo audit`, Dependabot y la revisión de cada cambio.
 - **Nombre D-Bus:** el ayudante ocupa `org.ovirt.vdsm.Credentials`, el gestor de credenciales que escucha GNOME. En máquinas virtuales oVirt con su agente instalado habría conflicto; el ayudante lo detecta y no arranca.
 - **Llavero de GNOME:** al entrar con el móvil queda bloqueado hasta que se usa la contraseña.
