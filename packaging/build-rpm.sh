@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Construye el paquete .rpm de MobileLogin (Fedora, RHEL y derivadas, openSUSE).
-#   VERSION=0.4.0 REPO=propietario/repositorio packaging/build-rpm.sh
+#   VERSION=0.3.1 REPO=propietario/repositorio packaging/build-rpm.sh
 # Requiere: cargo, gcc, cabeceras de PAM y SQLite, rpmbuild. Se puede construir en Ubuntu.
 set -euo pipefail
 cd "$(dirname "$0")/.."
