@@ -26,6 +26,7 @@ pub const PAIRING_TTL: i64 = 300;
 const TAG_AUTH: &[u8] = b"MOBILELOGIN-AUTH-V1\0";
 const TAG_CONN: &[u8] = b"MOBILELOGIN-CONN-V1\0";
 const TAG_PAIR: &[u8] = b"MOBILELOGIN-PAIR-V1\0";
+const TAG_ACTION: &[u8] = b"MOBILELOGIN-ACTION-V1\0";
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -43,6 +44,17 @@ fn random_bytes(n: usize) -> Vec<u8> {
     let mut b = vec![0u8; n];
     OsRng.fill_bytes(&mut b);
     b
+}
+
+/// Clave P-256 nueva con el generador del sistema (para el simulador y las pruebas: en el
+/// móvil real las claves las crea Android Keystore).
+pub fn random_signing_key() -> SigningKey {
+    loop {
+        // Casi todos los valores de 32 bytes son claves válidas; los demás se descartan.
+        if let Ok(k) = SigningKey::from_slice(&random_bytes(32)) {
+            return k;
+        }
+    }
 }
 
 pub fn random_hex(n: usize) -> String {
@@ -207,6 +219,67 @@ pub fn conn_message(host_id: &str, server_nonce: &str) -> Vec<u8> {
     m
 }
 
+/// Acción sobre el PC que se pide desde el móvil. Cada una exige la huella: el móvil
+/// firma un reto de un solo uso con la clave de autorización.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum PcAction {
+    /// Bloquear la pantalla de las sesiones del usuario del móvil.
+    Lock,
+    /// Cerrar las sesiones del usuario del móvil.
+    Logout,
+    /// Reiniciar el equipo (solo si el usuario es administrador).
+    Reboot,
+    /// Apagar el equipo (solo si el usuario es administrador).
+    Poweroff,
+    /// Quitar este móvil del PC.
+    Unpair,
+}
+
+impl PcAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PcAction::Lock => "lock",
+            PcAction::Logout => "logout",
+            PcAction::Reboot => "reboot",
+            PcAction::Poweroff => "poweroff",
+            PcAction::Unpair => "unpair",
+        }
+    }
+
+    /// Afecta a todo el equipo (no solo a las sesiones del usuario).
+    pub fn needs_admin(self) -> bool {
+        matches!(self, PcAction::Reboot | PcAction::Poweroff)
+    }
+}
+
+/// Reto de una acción: lo crea el PC, el móvil firma `signed_message()` y el PC lo
+/// reconstruye desde su copia (nunca desde lo que diga el móvil).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ActionChallenge {
+    pub action_id: String,
+    pub action: PcAction,
+    pub nonce: String,
+    pub host_id: String,
+    pub device_id: String,
+    pub user: String,
+    pub expires_at: i64,
+}
+
+impl ActionChallenge {
+    pub fn signed_message(&self) -> Vec<u8> {
+        let mut m = TAG_ACTION.to_vec();
+        put(&mut m, self.action_id.as_bytes());
+        put(&mut m, self.action.as_str().as_bytes());
+        put(&mut m, self.nonce.as_bytes());
+        put(&mut m, self.host_id.as_bytes());
+        put(&mut m, self.device_id.as_bytes());
+        put(&mut m, self.user.as_bytes());
+        m.extend_from_slice(&self.expires_at.to_be_bytes());
+        m
+    }
+}
+
 /// Lo que firman ambas claves del móvil al emparejarse.
 pub fn pair_message(
     host_id: &str,
@@ -280,6 +353,12 @@ pub enum ToPhone {
     /// Trozo de la APK (base64url). `last` marca el final.
     UpdateChunk { offset: u64, data: String, last: bool },
     Error { message: String },
+    /// Reto para una acción pedida por el móvil: hay que firmarlo con la huella.
+    ActionChallenge { challenge: ActionChallenge },
+    /// Resultado de una acción (o motivo del rechazo).
+    ActionResult { action_id: String, ok: bool, message: String },
+    /// Actividad reciente de este móvil y de su usuario en el PC.
+    Activity { entries: Vec<AuditEntry> },
 }
 
 /// Móvil → PC.
@@ -317,6 +396,12 @@ pub enum FromPhone {
     Decision { request_id: String, decision: Decision, signature: String },
     /// Latido: el móvil comprueba que la conexión sigue viva.
     Ping,
+    /// Pide hacer algo en el PC; el PC responde con un reto (ActionChallenge).
+    ActionRequest { action: PcAction },
+    /// Firma del reto con la clave de autorización (huella).
+    ActionConfirm { action_id: String, signature: String },
+    /// Pide la actividad reciente de este móvil en el PC.
+    GetActivity,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -340,6 +425,9 @@ pub struct DeviceInfo {
     /// Versión de la app del móvil la última vez que se conectó.
     #[serde(default)]
     pub app_version: Option<String>,
+    /// El móvil está conectado ahora mismo (puede aprobar al momento).
+    #[serde(default)]
+    pub connected: bool,
 }
 
 /// Datos de la APK que acompaña al paquete del PC (`apk.json`).
@@ -426,7 +514,7 @@ mod tests {
 
     #[test]
     fn firma_valida_se_acepta() {
-        let k = SigningKey::random(&mut OsRng);
+        let k = random_signing_key();
         let c = challenge();
         let sig = sign(&k, &c.signed_message(Decision::Approve));
         verify(&public_key_b64(&k), &c.signed_message(Decision::Approve), &sig).unwrap();
@@ -434,7 +522,7 @@ mod tests {
 
     #[test]
     fn firma_no_sirve_para_otra_decision_ni_otro_usuario_ni_otra_solicitud() {
-        let k = SigningKey::random(&mut OsRng);
+        let k = random_signing_key();
         let pk = public_key_b64(&k);
         let c = challenge();
         let sig = sign(&k, &c.signed_message(Decision::Deny));
@@ -450,8 +538,8 @@ mod tests {
 
     #[test]
     fn firma_de_otra_clave_se_rechaza() {
-        let k1 = SigningKey::random(&mut OsRng);
-        let k2 = SigningKey::random(&mut OsRng);
+        let k1 = random_signing_key();
+        let k2 = random_signing_key();
         let c = challenge();
         let sig = sign(&k2, &c.signed_message(Decision::Approve));
         assert!(verify(&public_key_b64(&k1), &c.signed_message(Decision::Approve), &sig).is_err());
@@ -469,5 +557,38 @@ mod tests {
         let a = conn_message("ab", "c");
         let b = conn_message("a", "bc");
         assert_ne!(a, b);
+    }
+
+    fn action(a: PcAction) -> ActionChallenge {
+        ActionChallenge {
+            action_id: "a1".into(),
+            action: a,
+            nonce: "n".into(),
+            host_id: "h".into(),
+            device_id: "d".into(),
+            user: "jose".into(),
+            expires_at: 100,
+        }
+    }
+
+    #[test]
+    fn firma_de_accion_ligada_a_la_accion_y_al_dispositivo() {
+        let k = random_signing_key();
+        let pk = public_key_b64(&k);
+        let c = action(PcAction::Lock);
+        let sig = sign(&k, &c.signed_message());
+        verify(&pk, &c.signed_message(), &sig).unwrap();
+        // La misma firma no sirve para otra acción, otro móvil, otro usuario ni otro reto.
+        assert!(verify(&pk, &action(PcAction::Poweroff).signed_message(), &sig).is_err());
+        for alt in [
+            ActionChallenge { device_id: "x".into(), ..c.clone() },
+            ActionChallenge { user: "root".into(), ..c.clone() },
+            ActionChallenge { nonce: "m".into(), ..c.clone() },
+            ActionChallenge { expires_at: 101, ..c.clone() },
+        ] {
+            assert!(verify(&pk, &alt.signed_message(), &sig).is_err());
+        }
+        // Y una firma de aprobación de inicio de sesión no vale como acción (dominios distintos).
+        assert_ne!(&c.signed_message()[..TAG_ACTION.len()], TAG_AUTH);
     }
 }

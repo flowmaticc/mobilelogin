@@ -91,27 +91,46 @@ object Updater {
         return true
     }
 
-    /** Trozo recibido del PC (hilo de la conexión). Devuelve true al completar y verificar. */
+    /** Descarta la descarga en curso con un motivo (nunca queda un fichero a medias). */
+    private fun abort(ctx: Context, why: String): Boolean {
+        runCatching { out?.close() }
+        out = null
+        file(ctx).delete()
+        state = why
+        Hub.changed()
+        return false
+    }
+
+    /**
+     * Trozo recibido del PC (hilo de la conexión). Devuelve true al completar y verificar.
+     * Se exige el protocolo exacto, no solo el SHA-256 final: cada trozo empieza justo donde
+     * acabó el anterior (ni repetidos, ni desordenados, ni solapados), nada pasa del tamaño
+     * anunciado, el último completa ese tamaño exacto y después no se acepta ninguno más.
+     */
     fun chunk(ctx: Context, m: JSONObject): Boolean = synchronized(this) {
         val o = offer ?: return false
-        val os = out ?: return false
-        val data = Proto.unb64(m.getString("data"))
-        if (received + data.size > o.size || o.size > 200L * 1024 * 1024) {
-            os.close()
-            out = null
-            file(ctx).delete()
-            state = "La descarga es más grande de lo anunciado; se cancela."
-            Hub.changed()
-            return false
+        // Sin descarga abierta (no pedida, ya terminada o cancelada): se ignora.
+        if (out == null) return false
+        if (o.size <= 0 || o.size > 200L * 1024 * 1024) return abort(ctx, "Tamaño anunciado no válido; se cancela.")
+        val offset = m.optLong("offset", -1)
+        if (offset != received) return abort(ctx, "La descarga llegó desordenada o repetida; se cancela.")
+        val data = try {
+            Proto.unb64(m.getString("data"))
+        } catch (_: Exception) {
+            return abort(ctx, "Trozo de descarga mal codificado; se cancela.")
         }
-        os.write(data)
+        if (data.isEmpty() || received + data.size > o.size) return abort(ctx, "La descarga es más grande de lo anunciado; se cancela.")
+        out!!.write(data)
         digest!!.update(data)
         received += data.size
-        if (!m.getBoolean("last")) {
+        val last = m.getBoolean("last")
+        if (!last) {
+            if (received == o.size) return abort(ctx, "La descarga no terminó cuando debía; se cancela.")
             Hub.changed()
             return false
         }
-        os.close()
+        if (received != o.size) return abort(ctx, "La descarga terminó incompleta; se cancela.")
+        out!!.close()
         out = null
         val got = Proto.hex(digest!!.digest())
         if (got != o.sha256) {

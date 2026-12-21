@@ -30,6 +30,7 @@ object Proto {
     private val TAG_AUTH = "MOBILELOGIN-AUTH-V1\u0000".toByteArray(Charsets.US_ASCII)
     private val TAG_CONN = "MOBILELOGIN-CONN-V1\u0000".toByteArray(Charsets.US_ASCII)
     private val TAG_PAIR = "MOBILELOGIN-PAIR-V1\u0000".toByteArray(Charsets.US_ASCII)
+    private val TAG_ACTION = "MOBILELOGIN-ACTION-V1\u0000".toByteArray(Charsets.US_ASCII)
 
     private fun ByteArrayOutputStream.field(s: String) {
         val b = s.toByteArray(Charsets.UTF_8)
@@ -67,6 +68,18 @@ object Proto {
         val n = ByteBuffer.wrap(h, 0, 4).int.toLong() and 0xffffffffL
         return "%06d".format(n % 1_000_000)
     }
+
+    /** Lo que se firma con la huella para hacer una acción en el PC (igual que en Rust). */
+    fun actionMessage(c: JSONObject): ByteArray = ByteArrayOutputStream().apply {
+        write(TAG_ACTION)
+        field(c.getString("action_id"))
+        field(c.getString("action"))
+        field(c.getString("nonce"))
+        field(c.getString("host_id"))
+        field(c.getString("device_id"))
+        field(c.getString("user"))
+        int64(c.getLong("expires_at"))
+    }.toByteArray()
 
     fun connMessage(hostId: String, nonce: String): ByteArray = ByteArrayOutputStream().apply {
         write(TAG_CONN)

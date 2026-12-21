@@ -1,14 +1,4 @@
-# Avisos de RustSec revisados que no afectan a MobileLogin. Cualquier aviso nuevo hace
-# fallar el CI. Revisar esta lista al actualizar dependencias.
+# Avisos de RustSec revisados que no afectan a MobileLogin (ninguno ahora). Cualquier aviso
+# nuevo hace fallar el CI; si hay que aceptarlo, añadirlo aquí con su justificación y fecha.
 [advisories]
-ignore = [
-    # crypto-bigint 0.5 (vía p256/ecdsa): variaciones de tiempo en operaciones que deberían
-    # ser de tiempo constante. Solo importa al operar con claves PRIVADAS; el servicio solo
-    # verifica firmas con claves públicas (las privadas viven en el Keystore del móvil).
-    # Firma con p256 únicamente el simulador de pruebas. Revisado el 2026-12-21.
-    "RUSTSEC-2026-0387",
-    # libsqlite3-sys: fallo en la copia de SQLite que el crate incluye con «bundled».
-    # MobileLogin no la usa: enlaza con la libsqlite3 del sistema, que actualiza apt.
-    # Revisado el 2026-12-21.
-    "RUSTSEC-2026-0459",
-]
+ignore = []

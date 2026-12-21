@@ -19,7 +19,7 @@ import org.json.JSONObject
 
 /**
  * Pantalla principal: los PC vinculados con su estado, vincular otro PC (escáner propio o
- * cámara del sistema) y quitar un PC. También hace el emparejamiento.
+ * asistente) y el menú de cada PC. También hace el emparejamiento.
  */
 class MainActivity : Activity() {
     private lateinit var list: LinearLayout
@@ -66,7 +66,7 @@ class MainActivity : Activity() {
             typeface = Typeface.MONOSPACE
         }
         col.addView(log)
-        setContentView(ScrollView(this).apply { addView(col) })
+        setContentView(ScrollView(this).apply { addView(col) }.also { Security.protect(it) })
 
         if (savedInstanceState == null) {
             if (!handleIntent(intent) && !Store.wizardDone(this) && Store.all(this).isEmpty()) {
@@ -137,6 +137,16 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad })
         }
 
+        if (Security.adbEnabled(this)) {
+            warning.addView(card().apply {
+                addView(TextView(this@MainActivity).apply {
+                    text = "La depuración USB está activada. Con un cable y el móvil desbloqueado se podría manejar esta app " +
+                        "(no aprobar nada: eso exige tu huella). Si no la usas, desactívala en Ajustes › Opciones de desarrollador."
+                    textSize = 14f
+                })
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad })
+        }
+
         Updater.offer?.let { o ->
             warning.addView(card().apply {
                 addView(TextView(this@MainActivity).apply {
@@ -160,57 +170,50 @@ class MainActivity : Activity() {
             })
         }
         for (p in pcs) {
+            val on = Hub.links.containsKey(p.hostId)
             list.addView(card().apply {
                 addView(TextView(this@MainActivity).apply {
-                    text = p.hostName
+                    text = "${p.hostName}  ›"
                     textSize = 19f
                     setTypeface(typeface, Typeface.BOLD)
                 })
                 addView(TextView(this@MainActivity).apply {
-                    text = "Usuario ${p.user} · ${Hub.statuses[p.hostId] ?: "Esperando"}"
+                    text = "${if (on) "●" else "○"}  Usuario ${p.user} · ${Hub.statuses[p.hostId] ?: "Esperando"}"
+                    setTextColor(if (on) 0xFF2E7D32.toInt() else 0xFFC62828.toInt())
                     textSize = 14f
-                    alpha = 0.8f
                 })
-                addView(Button(this@MainActivity).apply {
-                    text = "Quitar"
-                    setOnClickListener { confirmForget(p) }
-                })
+                // Cada PC tiene su menú: actividad, acciones y quitar (todo con huella).
+                isClickable = true
+                setOnClickListener { HostActivity.open(this@MainActivity, p.hostId) }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad / 2 })
         }
         log.text = Hub.log().ifEmpty { "Sin actividad." }
     }
 
-    private fun confirmForget(p: Pairing) {
-        AlertDialog.Builder(this)
-            .setTitle("¿Quitar «${p.hostName}»?")
-            .setMessage("Se borrarán las claves de este móvil para ese PC. Ese PC volverá a pedirte la contraseña hasta que vuelvas a vincularlo. Quítalo también en la app del PC.")
-            .setPositiveButton("Quitar") { _, _ ->
-                Store.remove(this, p.hostId)
-                Keys.deleteSlot(p.slot)
-                Hub.note("Quitado ${p.hostName}")
-                LinkService.sync(this)
-                render()
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
-
     // ---------------------------------------------------------------- emparejamiento
 
-    /** Enlace abierto con la cámara del sistema, o QR que llega desde el asistente. */
+    /**
+     * Códigos de vinculación que llegan de fuera de la app. Solo se acepta el que escaneó el
+     * asistente de esta misma app (en memoria). Un Intent con un enlace mobilelogin://pair lo
+     * puede enviar cualquier app, una web o adb: en la app publicada se ignora, y solo las
+     * compilaciones de depuración lo aceptan (para las pruebas automáticas).
+     */
     private fun handleIntent(intent: Intent?): Boolean {
-        intent?.getStringExtra(ScanActivity.EXTRA_QR)?.let {
-            setIntent(Intent(this, MainActivity::class.java))
+        Hub.scannedQr?.let {
+            Hub.scannedQr = null
             offerPairing(it)
             return true
         }
         val data = intent?.data ?: return false
+        setIntent(Intent(this, MainActivity::class.java))
+        if (!debuggable()) return false
         if (data.scheme != "mobilelogin" || data.host != "pair") return false
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
-        setIntent(Intent(this, MainActivity::class.java))
         offerPairing(data.toString())
         return true
     }
+
+    private fun debuggable() = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     private fun offerPairing(text: String) {
         val payload = try {
@@ -247,7 +250,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Vincular") { _, _ -> pair(payload) }
             .setNegativeButton("Cancelar", null)
             .setOnDismissListener { offering = null }
-            .show()
+            .showProtected()
         offering = payload.secret
     }
 

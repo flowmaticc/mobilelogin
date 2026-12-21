@@ -18,7 +18,7 @@ bien() { echo "  ✔ $*"; }
 mal() { echo "  ✘ $*"; FALLOS=$((FALLOS + 1)); }
 titulo() { echo; echo "== $*"; }
 
-"$B/mobilelogind" --db "$DB" --socket "$SOCK" --listen "127.0.0.1:$PORT" --host-name vm-pruebas --allow-unattested 2>"$T/daemon.log" &
+"$B/mobilelogind" --db "$DB" --socket "$SOCK" --listen "127.0.0.1:$PORT" --host-name vm-pruebas --allow-unattested --simulate-actions 2>"$T/daemon.log" &
 for _ in $(seq 50); do [[ -S "$SOCK" ]] && break; sleep 0.1; done
 
 titulo "1. Emparejamiento"
@@ -65,6 +65,15 @@ sleep 0.5
 ctl test --user root --timeout 3 && mal "aprobó acceso a root" || bien "no hay móvil para root: denegado"
 kill $S 2>/dev/null; wait $S 2>/dev/null
 
+titulo "8b. Acciones desde el móvil (con huella)"
+sim action lock > "$T/acc1.log" 2>&1 && bien "bloquear pantalla: aceptada con la clave de la huella" || mal "bloquear: $(cat "$T/acc1.log")"
+sim action lock --conn-key > "$T/acc2.log" 2>&1 \
+  && mal "¡una acción firmada sin huella fue aceptada!" || bien "firmada con la clave sin huella: rechazada"
+sim action logout --twice > "$T/acc3.log" 2>&1 \
+  && mal "¡la misma firma se aceptó dos veces!" || bien "la misma firma no sirve dos veces"
+grep -q "ACEPTADA" "$T/acc3.log" && bien "  (la primera sí se aceptó)" || mal "la primera firma de cierre de sesión no se aceptó"
+sim activity | grep -q "action_lock" && bien "la actividad del móvil muestra la acción" || mal "la actividad no muestra la acción"
+
 titulo "9. Revocación"
 DEV="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["device_id"])' "$ST")"
 sim listen --auto approve > "$T/sim6.log" 2>&1 & S=$!
@@ -96,13 +105,26 @@ grep -q "server_hello" <<<"$RESP" \
 grep -q "TLS rechazado" "$T/daemon.log" && bien "el servicio registró el intento sin TLS" || mal "no quedó registro del intento sin TLS"
 
 titulo "12. Servicio en modo normal: exige atestación de hardware"
-"$B/mobilelogind" --db "$T/estricto.sqlite" --socket "$T/ctl3.sock" --listen "127.0.0.1:$((PORT - 2))" 2>/dev/null &
+# APK de pruebas con una huella de firma «oficial», para que el rechazo sea por la atestación.
+mkdir -p "$T/apk" && echo "apk de pruebas" > "$T/apk/MobileLogin.apk"
+printf '{"version_name": "0", "version_code": 0, "sha256": "%s", "signer_sha256": "%s"}\n' \
+  "$(sha256sum "$T/apk/MobileLogin.apk" | cut -d' ' -f1)" "$(printf '07%.0s' $(seq 32))" > "$T/apk/apk.json"
+"$B/mobilelogind" --db "$T/estricto.sqlite" --socket "$T/ctl3.sock" --listen "127.0.0.1:$((PORT - 2))" --apk-dir "$T/apk" 2>/dev/null &
 for _ in $(seq 50); do [[ -S "$T/ctl3.sock" ]] && break; sleep 0.1; done
 PAY3="$("$B/mobilelogin-ctl" --socket "$T/ctl3.sock" pair --user "$U" --json)"
 SALIDA="$("$B/phone-sim" --state "$T/sim-estricto.json" pair --payload "$PAY3" 2>&1)"
 grep -q "no envió la atestación" <<<"$SALIDA" \
   && bien "un móvil sin atestación de hardware no se puede emparejar" \
   || mal "se emparejó un móvil sin atestación: $SALIDA"
+
+titulo "13. Sin la firma oficial de la app (falta apk.json): no se vincula ningún móvil"
+"$B/mobilelogind" --db "$T/sinfirma.sqlite" --socket "$T/ctl4.sock" --listen "127.0.0.1:$((PORT - 3))" --apk-dir "$T/no-existe" 2>/dev/null &
+for _ in $(seq 50); do [[ -S "$T/ctl4.sock" ]] && break; sleep 0.1; done
+PAY4="$("$B/mobilelogin-ctl" --socket "$T/ctl4.sock" pair --user "$U" --json)"
+SALIDA="$("$B/phone-sim" --state "$T/sim-sinfirma.json" pair --payload "$PAY4" 2>&1)"
+grep -q "falta apk.json" <<<"$SALIDA" \
+  && bien "sin la huella de la firma oficial, el PC no vincula" \
+  || mal "se vinculó sin conocer la firma oficial: $SALIDA"
 
 titulo "Auditoría"
 ctl audit --limit 60

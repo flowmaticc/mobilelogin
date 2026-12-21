@@ -45,6 +45,7 @@ class ApprovalActivity : Activity() {
             padForSystemBars(pad)
         }
         setContentView(col)
+        Security.protect(col)
         if (id == null || p == null) {
             col.addView(TextView(this).apply {
                 text = "Esta solicitud ya no está pendiente."

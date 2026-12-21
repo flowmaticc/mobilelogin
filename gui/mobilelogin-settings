@@ -116,8 +116,9 @@ class PairDialog(Adw.Dialog):
 
         steps = Gtk.Label(wrap=True, xalign=0, use_markup=True, label=(
             "<b>1.</b> Instala la app <b>MobileLogin</b> en tu Android.\n"
-            "<b>2.</b> Abre la <b>cámara</b> del móvil y apunta a este código.\n"
-            "<b>3.</b> Toca el enlace, pulsa <b>Emparejar</b> y pon tu <b>huella</b>."))
+            "<b>2.</b> En la app, pulsa <b>Vincular un PC</b> y apunta a este código.\n"
+            "<b>3.</b> Pulsa <b>Vincular</b> y pon tu <b>huella</b>.\n"
+            "<small>Por seguridad, la app solo acepta códigos escaneados desde ella misma, no con la cámara del sistema.</small>"))
         box.append(steps)
 
         texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(data["svg"].encode()))
@@ -251,6 +252,10 @@ class Window(Adw.ApplicationWindow):
         self.update_btn.connect("clicked", self.on_update)
         self.version_row.add_suffix(self.update_btn)
         upd.add(self.version_row)
+        # Comprobación de que los archivos instalados son los del paquete firmado.
+        self.integrity_row = Adw.ActionRow(title="Archivos del programa", subtitle="Comprobando…")
+        self.integrity_row.add_prefix(Gtk.Image(icon_name="security-high-symbolic"))
+        upd.add(self.integrity_row)
         page.add(upd)
 
         # --- App del móvil
@@ -283,12 +288,30 @@ class Window(Adw.ApplicationWindow):
         self.toasts.set_child(view)
         self.set_content(self.toasts)
         self.reload()
+        self.check_integrity()  # una vez al abrir (lee todos los archivos del paquete)
         GLib.timeout_add_seconds(10, lambda: (self.reload(), True)[1])
+        # Estado de conexión de cada móvil, casi en tiempo real.
+        GLib.timeout_add_seconds(3, lambda: (run([CTL, "devices", "--json"], self.got_devices), True)[1])
 
     # ------------------------------------------------------------ utilidades
 
     def toast(self, text):
         self.toasts.add_toast(Adw.Toast(title=text, timeout=4))
+
+    def check_integrity(self):
+        """dpkg --verify compara cada archivo instalado con la suma del paquete. Detecta cambios
+        accidentales o de programas; un administrador (root) podría ocultarlos, como con
+        cualquier programa del sistema."""
+        def done(ok, out, _err):
+            changed = [line.split()[-1] for line in out.splitlines() if line.strip() and "5" in line.split()[0]]
+            if ok and not changed:
+                self.integrity_row.set_subtitle("Intactos: coinciden con el paquete instalado")
+            elif changed:
+                self.integrity_row.set_subtitle("¡Modificados desde la instalación!: " + ", ".join(changed[:4]) +
+                                                ". Reinstala MobileLogin.")
+            else:
+                self.integrity_row.set_subtitle("No se pudo comprobar")
+        run(["dpkg", "--verify", "mobilelogin"], done)
 
     def reload(self):
         run(["systemctl", "is-active", "mobilelogind"], self.got_service)
@@ -344,6 +367,16 @@ class Window(Adw.ApplicationWindow):
 
     # ------------------------------------------------------------ móviles
 
+    def update_badge(self, n):
+        """Burbuja del icono en el dock con el número de móviles vinculados."""
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            props = {"count": GLib.Variant("x", n), "count-visible": GLib.Variant("b", n > 0)}
+            bus.emit_signal(None, "/org/mobilelogin/Settings", "com.canonical.Unity.LauncherEntry", "Update",
+                            GLib.Variant("(sa{sv})", (f"application://{APP_ID}.desktop", props)))
+        except GLib.Error:
+            pass
+
     def got_devices(self, ok, out, err):
         for r in self.device_rows:
             self.devices_group.remove(r)
@@ -355,6 +388,7 @@ class Window(Adw.ApplicationWindow):
             return
         self.devices = json.loads(out)
         active = [d for d in self.devices if not d.get("revoked_at")]
+        self.update_badge(len(active))
         if not active:
             self.devices_group.add(self.empty_row)
             self.device_rows.append(self.empty_row)
@@ -372,6 +406,13 @@ class Window(Adw.ApplicationWindow):
             row = Adw.ActionRow(title=GLib.markup_escape_text(d["name"]),
                                 subtitle=f"Añadido {ago(d['created_at'])} · clave en {where}{verified}{app_text}")
             row.add_prefix(Gtk.Image(icon_name="phone-symbolic"))
+            # Burbuja verde: conectado ahora (puede aprobar al momento). Roja: sin conexión.
+            on = bool(d.get("connected"))
+            dot = Gtk.Label(use_markup=True, valign=Gtk.Align.CENTER,
+                            label=f"<span foreground='{'#2ec27e' if on else '#e01b24'}' size='x-large'>●</span>",
+                            tooltip_text="Conectado ahora: puede aprobar" if on else "Sin conexión ahora")
+            row.add_suffix(dot)
+            row.set_subtitle(("Conectado ahora · " if on else "Sin conexión · ") + row.get_subtitle())
             btn = Gtk.Button(label="Quitar", valign=Gtk.Align.CENTER, css_classes=["destructive-action", "flat"])
             btn.connect("clicked", self.on_revoke, d)
             row.add_suffix(btn)

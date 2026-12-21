@@ -119,6 +119,25 @@ pub fn audit(
     Ok(())
 }
 
+/// Actividad de un móvil y de su usuario (lo que ve el móvil en el menú de ese PC).
+pub fn list_audit_for(c: &Connection, user: &str, device_id: &str, limit: u32) -> Result<Vec<AuditEntry>> {
+    let mut st = c.prepare(
+        "SELECT ts, event, user, device_id, request_id, detail FROM audit \
+         WHERE user = ?1 OR device_id = ?2 ORDER BY id DESC LIMIT ?3",
+    )?;
+    let rows = st.query_map(params![user, device_id, limit], |r| {
+        Ok(AuditEntry {
+            ts: r.get(0)?,
+            event: r.get(1)?,
+            user: r.get(2)?,
+            device_id: r.get(3)?,
+            request_id: r.get(4)?,
+            detail: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn list_audit(c: &Connection, limit: u32) -> Result<Vec<AuditEntry>> {
     let mut st = c.prepare(
         "SELECT ts, event, user, device_id, request_id, detail FROM audit ORDER BY id DESC LIMIT ?1",
@@ -216,6 +235,7 @@ pub fn list_devices(c: &Connection) -> Result<Vec<DeviceInfo>> {
             created_at: r.get(4)?,
             revoked_at: r.get(5)?,
             app_version: r.get(6)?,
+            connected: false,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

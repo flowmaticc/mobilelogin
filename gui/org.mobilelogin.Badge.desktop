@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MobileLogin (burbuja del icono)
+Comment=Muestra en el icono de «Inicio de sesión con el móvil» cuántos móviles tienes vinculados
+Exec=/usr/bin/mobilelogin-badge
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=GNOME;Unity;

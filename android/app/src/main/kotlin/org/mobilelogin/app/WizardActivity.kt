@@ -123,8 +123,8 @@ class WizardActivity : Activity() {
 
     private fun finishWizard(qr: String?) {
         Store.setWizardDone(this)
+        Hub.scannedQr = qr
         startActivity(Intent(this, MainActivity::class.java).apply {
-            if (qr != null) putExtra(ScanActivity.EXTRA_QR, qr)
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         })
         finish()

@@ -10,7 +10,6 @@ use clap::{Parser, Subcommand, ValueEnum};
 use futures::{SinkExt, StreamExt};
 use mobilelogin_proto::*;
 use p256::ecdsa::SigningKey;
-use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
@@ -121,6 +120,41 @@ enum Cmd {
         #[arg(long)]
         file: PathBuf,
     },
+    /// Pide una acción en el PC (lock, logout, reboot, poweroff, unpair) y la firma.
+    /// Sale con 0 si el PC la acepta.
+    Action {
+        #[arg(value_enum)]
+        action: SimAction,
+        /// Prueba de ataque: firma con la clave de conexión (sin huella). El PC debe rechazarla.
+        #[arg(long)]
+        conn_key: bool,
+        /// Prueba de ataque: envía dos veces la misma firma. La segunda debe rechazarse.
+        #[arg(long)]
+        twice: bool,
+    },
+    /// Muestra la actividad de este móvil en el PC.
+    Activity,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum SimAction {
+    Lock,
+    Logout,
+    Reboot,
+    Poweroff,
+    Unpair,
+}
+
+impl From<SimAction> for PcAction {
+    fn from(a: SimAction) -> Self {
+        match a {
+            SimAction::Lock => PcAction::Lock,
+            SimAction::Logout => PcAction::Logout,
+            SimAction::Reboot => PcAction::Reboot,
+            SimAction::Poweroff => PcAction::Poweroff,
+            SimAction::Unpair => PcAction::Unpair,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -220,8 +254,8 @@ async fn pair(path: &Path, payload: &str, name: &str) -> Result<()> {
     if host_id != p.host_id {
         bail!("el equipo que responde no es el del QR");
     }
-    let auth_sk = SigningKey::random(&mut OsRng);
-    let conn_sk = SigningKey::random(&mut OsRng);
+    let auth_sk = random_signing_key();
+    let conn_sk = random_signing_key();
     let auth_pub = public_key_b64(&auth_sk);
     let conn_pub = public_key_b64(&conn_sk);
     let msg = pair_message(&host_id, &nonce, &p.secret, &auth_pub, &conn_pub);
@@ -348,6 +382,49 @@ async fn replay(st: &SimState, file: &Path) -> Result<bool> {
     }
 }
 
+async fn action(st: &SimState, a: SimAction, conn_key: bool, twice: bool) -> Result<bool> {
+    let mut conn = login(st).await?;
+    send(&mut conn, &FromPhone::ActionRequest { action: a.into() }).await?;
+    let ch = loop {
+        match recv(&mut conn).await? {
+            ToPhone::ActionChallenge { challenge } => break challenge,
+            ToPhone::ActionResult { message, .. } => {
+                println!("Acción rechazada al pedirla: {message}");
+                return Ok(false);
+            }
+            _ => {}
+        }
+    };
+    let key = key_from_hex(if conn_key { &st.conn_sk } else { &st.auth_sk })?;
+    let signature = sign(&key, &ch.signed_message());
+    let mut ok = true;
+    for _ in 0..if twice { 2 } else { 1 } {
+        let msg = FromPhone::ActionConfirm { action_id: ch.action_id.clone(), signature: signature.clone() };
+        send(&mut conn, &msg).await?;
+        loop {
+            if let ToPhone::ActionResult { ok: r, message, .. } = recv(&mut conn).await? {
+                println!("Acción {}: {message}", if r { "ACEPTADA" } else { "rechazada" });
+                ok = r;
+                break;
+            }
+        }
+    }
+    Ok(ok)
+}
+
+async fn activity(st: &SimState) -> Result<bool> {
+    let mut conn = login(st).await?;
+    send(&mut conn, &FromPhone::GetActivity).await?;
+    loop {
+        if let ToPhone::Activity { entries } = recv(&mut conn).await? {
+            for e in entries {
+                println!("{} {} {}", e.ts, e.event, e.detail.unwrap_or_default());
+            }
+            return Ok(true);
+        }
+    }
+}
+
 async fn run(args: Args) -> Result<bool> {
     let path = args.state.unwrap_or_else(default_state);
     match args.cmd {
@@ -356,6 +433,8 @@ async fn run(args: Args) -> Result<bool> {
             listen(&load(&path)?, auto, capture.as_deref(), once, reuse_signature.as_deref()).await
         }
         Cmd::Replay { file } => replay(&load(&path)?, &file).await,
+        Cmd::Action { action: a, conn_key, twice } => action(&load(&path)?, a, conn_key, twice).await,
+        Cmd::Activity => activity(&load(&path)?).await,
     }
 }
 

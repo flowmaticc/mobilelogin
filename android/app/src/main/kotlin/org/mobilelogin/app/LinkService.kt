@@ -156,7 +156,7 @@ class LinkService : Service() {
                 val l = Link.open(found.first, found.second, p.tlsPin, lan) // el certificado fijado confirma que es el PC
                 p = p.copy(addr = found.first, port = found.second)
                 Store.put(this@LinkService, p)
-                Hub.note("${p.hostName} cambió de dirección: ahora ${p.addr}")
+                Hub.note("${p.hostName} cambió de dirección: ahora ${p.addr}", p.hostId)
                 return l
             }
         }
@@ -189,8 +189,8 @@ class LinkService : Service() {
                     )
                     val r = l.read() ?: error("el PC cerró la conexión")
                     if (r.getString("type") != "logged_in") {
-                        Hub.note("${p.hostName} rechazó este móvil: ${r.optString("message")}")
-                        status("Este PC ya no acepta este móvil. Quítalo y vuelve a vincularlo.")
+                        Hub.note("${p.hostName} rechazó este móvil: ${r.optString("message")}", p.hostId)
+                        status("$REJECTED_PREFIX. Quítalo y vuelve a vincularlo.")
                         running = false
                         break
                     }
@@ -199,6 +199,8 @@ class LinkService : Service() {
                     l.startHeartbeat(120_000)
                     connected = true
                     status("Conectado")
+                    // Actividad de este móvil en el PC, para el menú de ese PC.
+                    l.send(JSONObject().put("type", "get_activity"))
                     while (running) {
                         val m = l.read() ?: break
                         when (m.getString("type")) {
@@ -209,6 +211,7 @@ class LinkService : Service() {
                             "decision_result" -> Hub.note(
                                 if (m.getBoolean("accepted")) "${p.hostName} aceptó la respuesta"
                                 else "${p.hostName} rechazó la respuesta: ${m.optString("reason")}",
+                                p.hostId,
                             )
                             "update_available" -> {
                                 val o = Updater.Offer(
@@ -227,11 +230,13 @@ class LinkService : Service() {
                                 val id = m.getString("request_id")
                                 main.post { Hub.cancel(this@LinkService, id) }
                             }
-                            "error" -> Hub.note("${p.hostName}: ${m.optString("message")}")
+                            "action_challenge", "action_result" -> Hub.onAction(p.hostId, m)
+                            "activity" -> Hub.setActivity(p.hostId, m.getJSONArray("entries"))
+                            "error" -> Hub.note("${p.hostName}: ${m.optString("message")}", p.hostId)
                         }
                     }
                 } catch (e: Exception) {
-                    if (running) Hub.note("Sin conexión con ${p.hostName}: ${e.message}")
+                    if (running) Hub.note("Sin conexión con ${p.hostName}: ${e.message}", p.hostId)
                 }
                 Hub.links.remove(p.hostId)?.close()
                 connected = false
@@ -239,7 +244,7 @@ class LinkService : Service() {
                     // Una VPN del móvil (por ejemplo, un bloqueador de anuncios) suele impedir
                     // llegar a la red local: se explica en vez de reintentar sin más.
                     val vpn = vpnActive()
-                    if (vpn && !vpnWarned) Hub.note(VPN_HINT)
+                    if (vpn && !vpnWarned) Hub.note(VPN_HINT, p.hostId)
                     vpnWarned = vpn
                     status(if (vpn) VPN_HINT else "Sin conexión · reintentando")
                     try {
@@ -311,7 +316,7 @@ class LinkService : Service() {
 
         val pending = Hub.Pending(p.hostId, c, code, m.optString("host_name", p.hostName))
         Hub.pending[c.requestId] = pending
-        Hub.note("Solicitud de ${pending.hostName}: ${c.user} (${c.service}), código $code")
+        Hub.note("Solicitud de ${pending.hostName}: ${c.user} (${c.service}), código $code", p.hostId)
         main.postDelayed({ Hub.expire(this, c.requestId) }, left * 1000)
 
         if (Hub.visible > 0) {
@@ -322,6 +327,9 @@ class LinkService : Service() {
     }
 
     companion object {
+        /** Estado de un PC que ya no acepta este móvil (por ejemplo, porque lo quitó). */
+        const val REJECTED_PREFIX = "Este PC ya no acepta este móvil"
+
         private const val VPN_HINT =
             "Una VPN del móvil impide llegar al PC. Añade MobileLogin como excepción en esa app de VPN."
 
