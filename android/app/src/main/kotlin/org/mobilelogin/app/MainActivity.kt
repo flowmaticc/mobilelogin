@@ -218,8 +218,12 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             return info("Código no válido", "Este código no es un QR de vinculación de MobileLogin.")
         }
-        // Cada código se ofrece una sola vez (Android puede volver a entregar el mismo enlace).
-        if (!Store.markPairingSeen(this, payload.secret)) return
+        // Un código ya usado no se vuelve a ofrecer; uno cancelado sí. Si el mismo enlace llega
+        // otra vez mientras su diálogo está abierto, se ignora.
+        if (payload.secret == offering) return
+        if (Store.isPairingUsed(this, payload.secret)) {
+            return info("Código ya usado", "Este código ya sirvió para vincular el móvil. Si necesitas vincularlo de nuevo, genera un código nuevo en el PC.")
+        }
         // Un mismo PC no se vincula dos veces.
         Store.get(this, payload.hostId)?.let {
             return info(
@@ -236,7 +240,9 @@ class MainActivity : Activity() {
             )
             .setPositiveButton("Vincular") { _, _ -> pair(payload) }
             .setNegativeButton("Cancelar", null)
+            .setOnDismissListener { offering = null }
             .show()
+        offering = payload.secret
     }
 
     private fun info(title: String, msg: String) {
@@ -317,6 +323,8 @@ class MainActivity : Activity() {
             )
             val r = l.read() ?: error("el PC cerró la conexión")
             if (r.getString("type") == "paired") {
+                // Solo ahora se da el código por gastado (el PC ya lo ha consumido).
+                Store.markPairingUsed(this, p.secret)
                 Store.put(
                     this,
                     Pairing(r.getString("device_id"), r.getString("user"), p.hostId, p.hostName, p.addr, p.port, p.tlsPin, slot),
@@ -343,6 +351,9 @@ class MainActivity : Activity() {
             l.close()
         }
     }
+
+    /** Secreto del código cuyo diálogo de vinculación está abierto ahora. */
+    private var offering: String? = null
 
     companion object {
         private const val SCAN = 8

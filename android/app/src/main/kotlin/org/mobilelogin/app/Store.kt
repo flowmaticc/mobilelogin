@@ -60,14 +60,21 @@ object Store {
     fun wizardDone(ctx: Context): Boolean = prefs(ctx).getBoolean("wizard_done", false)
     fun setWizardDone(ctx: Context) = prefs(ctx).edit().putBoolean("wizard_done", true).apply()
 
-    /** Recuerda un código de emparejamiento ya ofrecido. Falso si ya se había visto. */
-    fun markPairingSeen(ctx: Context, secret: String): Boolean {
-        val p = ctx.getSharedPreferences("mobilelogin-qr", Context.MODE_PRIVATE)
-        val h = Proto.hex(Proto.sha256(secret.toByteArray()))
+    /**
+     * Códigos de emparejamiento ya usados con éxito (solo su hash). Un código se marca al
+     * completar la vinculación, no al leerlo: si el usuario cancela, puede volver a escanearlo.
+     */
+    private fun usedPairings(ctx: Context) = ctx.getSharedPreferences("mobilelogin-qr", Context.MODE_PRIVATE)
+
+    private fun pairingHash(secret: String) = Proto.hex(Proto.sha256(secret.toByteArray()))
+
+    fun isPairingUsed(ctx: Context, secret: String): Boolean =
+        pairingHash(secret) in usedPairings(ctx).getStringSet("seen", emptySet())!!
+
+    fun markPairingUsed(ctx: Context, secret: String) = synchronized(lock) {
+        val p = usedPairings(ctx)
         val seen = p.getStringSet("seen", emptySet())!!
-        if (h in seen) return false
-        p.edit().putStringSet("seen", (seen + h).toList().takeLast(50).toSet()).apply()
-        return true
+        p.edit().putStringSet("seen", (seen + pairingHash(secret)).toList().takeLast(50).toSet()).apply()
     }
 
     /** Las versiones anteriores guardaban un único PC en otras preferencias. */

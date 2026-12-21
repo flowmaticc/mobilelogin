@@ -238,22 +238,58 @@ pub fn verify(
     let app_id = sw
         .get(TAG_APPLICATION_ID)?
         .ok_or_else(|| anyhow!("la atestación no indica a qué app pertenece la clave"))?;
-    ensure!(
-        app_id.value.windows(APP_PACKAGE.len()).any(|w| w == APP_PACKAGE.as_bytes()),
-        "la clave no pertenece a la app MobileLogin"
-    );
+    check_app_id(app_id.value, APP_PACKAGE.as_bytes(), signers)?;
+
+    Ok(Report { level })
+}
+
+// Etiquetas universales DER.
+const DER_OCTET_STRING: u32 = 4;
+const DER_SEQUENCE: u32 = 16;
+const DER_SET: u32 = 17;
+
+/// Comprueba el AttestationApplicationId analizando su estructura, sin buscar bytes sueltos:
+///
+/// ```text
+/// AttestationApplicationId ::= SEQUENCE {
+///     packageInfos      SET OF AttestationPackageInfo,
+///     signatureDigests  SET OF OCTET STRING }
+/// AttestationPackageInfo ::= SEQUENCE { packageName OCTET STRING, version INTEGER }
+/// ```
+///
+/// La clave tiene que ser exactamente de `package` y de nadie más (la app no comparte uid
+/// con otras, así que Android solo pone un paquete). Si se conocen las huellas de la firma
+/// oficial (`signers`), alguna de las firmas atestadas debe ser una de ellas.
+fn check_app_id(der: &[u8], package: &[u8], signers: &[Vec<u8>]) -> Result<()> {
+    let (seq, rest) = tlv(der)?;
+    ensure!(rest.is_empty(), "datos sobrantes tras la identidad de la app");
+    ensure!(seq.class == 0 && seq.tag == DER_SEQUENCE, "identidad de la app mal formada");
+    let parts = children(seq.value)?;
+    ensure!(parts.len() == 2, "identidad de la app mal formada");
+    let (infos, digests) = (&parts[0], &parts[1]);
+    ensure!(infos.class == 0 && infos.tag == DER_SET, "lista de paquetes mal formada");
+    ensure!(digests.class == 0 && digests.tag == DER_SET, "lista de firmas mal formada");
+
+    let infos = children(infos.value)?;
+    ensure!(infos.len() == 1, "la clave pertenece a {} paquetes; se espera solo MobileLogin", infos.len());
+    ensure!(infos[0].class == 0 && infos[0].tag == DER_SEQUENCE, "paquete mal formado");
+    let fields = children(infos[0].value)?;
+    let name = fields.first().ok_or_else(|| anyhow!("paquete sin nombre"))?;
+    ensure!(name.class == 0 && name.tag == DER_OCTET_STRING, "nombre de paquete mal formado");
+    ensure!(name.value == package, "la clave no pertenece a la app MobileLogin");
+
     // Firma de la app: si el paquete del PC indica con qué clave se firman las versiones
     // publicadas, solo se acepta esa (una app falsa con el mismo nombre no pasa).
     if !signers.is_empty() {
-        // AttestationApplicationId ::= SEQUENCE { packageInfos SET, signatureDigests SET OF OCTET STRING }
-        let (seq, _) = tlv(app_id.value)?;
-        let parts = children(seq.value)?;
-        let digests = parts.get(1).ok_or_else(|| anyhow!("la atestación no incluye la firma de la app"))?;
-        let found = children(digests.value)?.iter().any(|d| signers.iter().any(|s| s.as_slice() == d.value));
+        let digests = children(digests.value)?;
+        ensure!(
+            digests.iter().all(|d| d.class == 0 && d.tag == DER_OCTET_STRING),
+            "lista de firmas mal formada"
+        );
+        let found = digests.iter().any(|d| signers.iter().any(|s| s.as_slice() == d.value));
         ensure!(found, "la app no está firmada con la clave oficial de MobileLogin");
     }
-
-    Ok(Report { level })
+    Ok(())
 }
 
 /// Resumen legible para guardar con el dispositivo.
@@ -280,4 +316,80 @@ pub fn verify_pairing(
     let auth = verify(a, auth_pub, challenge, true, signers).context("atestación de la clave de autorización")?;
     let conn = verify(c, conn_pub, challenge, false, signers).context("atestación de la clave de conexión")?;
     Ok(summary(&auth, &conn))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Codifica un TLV DER (longitudes de hasta 65535 bytes, suficiente para las pruebas).
+    fn der(tag: u8, value: &[u8]) -> Vec<u8> {
+        let mut out = vec![tag];
+        match value.len() {
+            n if n < 128 => out.push(n as u8),
+            n if n < 256 => out.extend([0x81, n as u8]),
+            n => out.extend([0x82, (n >> 8) as u8, n as u8]),
+        }
+        out.extend_from_slice(value);
+        out
+    }
+
+    fn app_id(packages: &[&[u8]], digests: &[&[u8]]) -> Vec<u8> {
+        let infos: Vec<u8> = packages
+            .iter()
+            .flat_map(|p| der(0x30, &[der(0x04, p), der(0x02, &[1])].concat()))
+            .collect();
+        let sigs: Vec<u8> = digests.iter().flat_map(|d| der(0x04, d)).collect();
+        der(0x30, &[der(0x31, &infos), der(0x31, &sigs)].concat())
+    }
+
+    const PKG: &[u8] = b"org.mobilelogin.app";
+    const SIGNER: [u8; 32] = [7; 32];
+
+    #[test]
+    fn paquete_y_firma_exactos_se_aceptan() {
+        check_app_id(&app_id(&[PKG], &[&SIGNER]), PKG, &[SIGNER.to_vec()]).unwrap();
+        // Sin huellas conocidas (compilación de desarrollo) basta el nombre exacto.
+        check_app_id(&app_id(&[PKG], &[&SIGNER]), PKG, &[]).unwrap();
+    }
+
+    #[test]
+    fn nombres_parecidos_se_rechazan() {
+        for bad in [&b"org.mobilelogin.app.evil"[..], b"x.org.mobilelogin.app", b"org.mobilelogin.ap", b""] {
+            assert!(check_app_id(&app_id(&[bad], &[&SIGNER]), PKG, &[SIGNER.to_vec()]).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn el_nombre_como_subcadena_de_otro_campo_se_rechaza() {
+        // El método anterior (buscar los bytes) aceptaba esto: el nombre aparece dentro de
+        // la firma, pero el paquete es otro.
+        let sneaky = [b"xx".as_slice(), PKG].concat();
+        assert!(check_app_id(&app_id(&[b"com.atacante"], &[&sneaky]), PKG, &[]).is_err());
+    }
+
+    #[test]
+    fn varios_paquetes_se_rechazan() {
+        assert!(check_app_id(&app_id(&[PKG, b"com.otra"], &[&SIGNER]), PKG, &[]).is_err());
+    }
+
+    #[test]
+    fn firma_distinta_se_rechaza() {
+        assert!(check_app_id(&app_id(&[PKG], &[&[8; 32]]), PKG, &[SIGNER.to_vec()]).is_err());
+    }
+
+    #[test]
+    fn der_mal_formado_se_rechaza() {
+        let good = app_id(&[PKG], &[&SIGNER]);
+        for n in 0..good.len() {
+            assert!(check_app_id(&good[..n], PKG, &[SIGNER.to_vec()]).is_err(), "truncado a {n}");
+        }
+        let mut trailing = good.clone();
+        trailing.push(0);
+        assert!(check_app_id(&trailing, PKG, &[]).is_err());
+        // SET en lugar de SEQUENCE exterior.
+        let mut wrong = good.clone();
+        wrong[0] = 0x31;
+        assert!(check_app_id(&wrong, PKG, &[]).is_err());
+    }
 }

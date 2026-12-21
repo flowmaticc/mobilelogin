@@ -2,10 +2,14 @@
 package org.mobilelogin.app
 
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.net.Socket
 import java.security.SecureRandom
 import java.security.cert.CertificateException
@@ -20,16 +24,12 @@ import javax.net.ssl.X509TrustManager
  * el QR: no hay autoridades de certificación ni nombres DNS. Mensajes JSON, uno por línea.
  */
 class Link private constructor(private val socket: SSLSocket) {
-    private val reader = BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
+    private val input = BufferedInputStream(socket.inputStream)
     private val writer = OutputStreamWriter(socket.outputStream, Charsets.UTF_8)
     private val sender = Executors.newSingleThreadExecutor()
 
     /** Bloquea hasta recibir un mensaje. Null si el PC cerró la conexión. */
-    fun read(): JSONObject? {
-        val line = reader.readLine() ?: return null
-        require(line.length <= 64 * 1024) { "mensaje demasiado largo" }
-        return JSONObject(line)
-    }
+    fun read(): JSONObject? = readLine(input)?.let { JSONObject(it) }
 
     /** Envía sin bloquear el hilo que llama (se puede usar desde el hilo principal). */
     fun send(msg: JSONObject) {
@@ -85,6 +85,39 @@ class Link private constructor(private val socket: SSLSocket) {
     }
 
     companion object {
+        /** Tamaño máximo de un mensaje, en bytes (el mismo que usa el PC). */
+        const val MAX_LINE = 64 * 1024
+
+        /** Antes de empezar el latido, cada lectura espera como mucho esto. */
+        private const val INITIAL_READ_TIMEOUT_MS = 30_000
+
+        /**
+         * Lee una línea terminada en '\n' sin pasar nunca de [MAX_LINE] bytes: el límite se
+         * aplica mientras se lee, no después. Null si el flujo se cierra antes de empezar una
+         * línea; error si se corta a mitad, si es demasiado larga o si no es UTF-8 válido.
+         */
+        fun readLine(input: InputStream): String? {
+            val buf = ByteArrayOutputStream()
+            while (true) {
+                val b = input.read()
+                if (b == -1) {
+                    if (buf.size() == 0) return null
+                    throw java.io.EOFException("el PC cortó un mensaje a medias")
+                }
+                if (b == '\n'.code) break
+                if (buf.size() >= MAX_LINE) throw java.io.IOException("mensaje demasiado largo")
+                buf.write(b)
+            }
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            return try {
+                decoder.decode(ByteBuffer.wrap(buf.toByteArray())).toString()
+            } catch (e: CharacterCodingException) {
+                throw java.io.IOException("mensaje con texto no válido", e)
+            }
+        }
+
         /**
          * Abre la conexión. Llamar desde un hilo de fondo. Si se indica `network`, el socket
          * se ata a esa red (la Wi-Fi): el tráfico nunca sale por los datos móviles.
@@ -94,7 +127,8 @@ class Link private constructor(private val socket: SSLSocket) {
             ctx.init(null, arrayOf(PinnedTrust(pin)), SecureRandom())
             val raw = (network?.socketFactory?.createSocket() ?: Socket()).apply {
                 connect(InetSocketAddress(addr, port), 5000)
-                soTimeout = 0
+                // Si el PC no responde, la lectura no se queda colgada (el latido lo cambia luego).
+                soTimeout = INITIAL_READ_TIMEOUT_MS
             }
             val tls = ctx.socketFactory.createSocket(raw, addr, port, true) as SSLSocket
             tls.enabledProtocols = arrayOf("TLSv1.3")
