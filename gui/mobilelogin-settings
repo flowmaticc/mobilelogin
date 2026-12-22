@@ -521,7 +521,7 @@ class Window(Adw.ApplicationWindow):
         stats = Gtk.Box(spacing=10, homogeneous=True)
         self.stat_phones = self.stat_card("Móviles conectados", stats)
         # Esta tarjeta es un botón: lleva a «Dónde se usa», donde se cambia.
-        self.stat_sites = self.stat_card("Móvil activado en", stats, on_click=lambda *_: self.select("sitios"),
+        self.stat_sites = self.stat_card("Sitios con móvil activado", stats, on_click=lambda *_: self.select("sitios"),
                                          detail=True)
         self.stat_net = self.stat_card("Red actual", stats)
         g1 = Adw.PreferencesGroup()
@@ -557,7 +557,7 @@ class Window(Adw.ApplicationWindow):
         pequeña (`self.stat_sites_names`) que dice cuáles son."""
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["ml-stat"])
         head = Gtk.Box(spacing=6)
-        head.append(Gtk.Label(label=title, xalign=0, hexpand=True, css_classes=["dim-label", "caption"]))
+        head.append(Gtk.Label(label=title, xalign=0, hexpand=True, ellipsize=3, css_classes=["dim-label", "caption"]))
         if on_click:
             head.append(icon("chevron", MUTED, 14))
         box.append(head)
