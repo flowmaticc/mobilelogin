@@ -40,8 +40,20 @@ ANCHOR='^(@include[[:blank:]]+common-auth|auth[[:blank:]]+(include|substack)[[:b
 need_root() { [ "$(id -u)" = 0 ] || { echo "Hace falta root" >&2; exit 1; }; }
 has() { [ -f "$1" ] && grep -q pam_mobilelogin.so "$1"; }
 
-write() {  # write FICHERO < contenido
-  TMP="$(mktemp)"; cat > "$TMP"; install -m 0644 -o root -g root "$TMP" "$1"; rm -f "$TMP"
+# write FICHERO < contenido
+# Sustituye FICHERO de golpe: se escribe un temporal en el MISMO directorio y se cambia de nombre
+# (rename), así un lector de PAM ve siempre el fichero viejo o el nuevo entero, nunca uno
+# ausente o a medias. Si el contenido llega vacío (una orden anterior falló) no se toca nada.
+# Si FICHERO es un enlace simbólico, se escribe el fichero al que apunta.
+write() {
+  dest="$(readlink -f "$1")" || return 1
+  tmp="$(mktemp "$(dirname "$dest")/.mobilelogin.XXXXXX")" || return 1
+  if cat > "$tmp" && [ -s "$tmp" ] && chmod 0644 "$tmp" && chown root:root "$tmp" && mv -f "$tmp" "$dest"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  echo "No se pudo escribir $1 (contenido vacío o error de escritura); no se modifica" >&2
+  return 1
 }
 
 # Pone LÍNEA antes (wait) o después (strict) de la única línea de contraseña de FICHERO,
@@ -56,21 +68,24 @@ add_line() {
   if has "$f" && ! grep -qF "$l" "$f"; then strip_lines "$f"; fi
   has "$f" && return 0
   [ "$(grep -Ec "$ANCHOR" "$f")" = 1 ] || { echo "$f no tiene la forma esperada; no se modifica" >&2; return 1; }
-  [ -f "$f.orig-mobilelogin" ] || cp -a "$f" "$f.orig-mobilelogin"
-  awk -v l="$l" -v w="$where" -v re="$ANCHOR" '
+  [ -f "$f.orig-mobilelogin" ] || cp -a "$f" "$f.orig-mobilelogin" || return 1
+  # La salida se captura entera antes de escribir: si awk falla no se llega a tocar el fichero.
+  out="$(awk -v l="$l" -v w="$where" -v re="$ANCHOR" '
     $0 ~ re && w == "before" { print l }
     $0 ~ re && w == "after" { sub(/^auth[[:blank:]]+include[[:blank:]]+/, "auth    substack     ") }
     { print }
-    $0 ~ re && w == "after" { print l }' "$f" | write "$f"
+    $0 ~ re && w == "after" { print l }' "$f")" || return 1
+  printf '%s\n' "$out" | write "$f"
 }
 
 # Quita las líneas de MobileLogin (y deshace el include→substack si lo hizo add_line).
 strip_lines() {
   f="$1"
-  grep -v pam_mobilelogin.so "$f" | write "$f"
+  out="$(grep -v pam_mobilelogin.so "$f" || true)"  # grep sale con 1 si no queda ninguna línea
+  printf '%s\n' "$out" | write "$f" || return 1
   if [ -f "$f.orig-mobilelogin" ] && ! cmp -s "$f" "$f.orig-mobilelogin" \
      && [ "$(norm < "$f")" = "$(norm < "$f.orig-mobilelogin")" ]; then
-    cp -a "$f.orig-mobilelogin" "$f"
+    write "$f" < "$f.orig-mobilelogin" || return 1
   fi
 }
 # Forma normalizada para comparar: substack e include cuentan igual, y los espacios también.
@@ -81,7 +96,7 @@ del_line() {
   has "$f" || return 0
   strip_lines "$f"
   # Si el resultado es idéntico a la copia original, se restaura tal cual.
-  if [ -f "$f.orig-mobilelogin" ] && cmp -s "$f" "$f.orig-mobilelogin"; then cp -a "$f.orig-mobilelogin" "$f"; fi
+  if [ -f "$f.orig-mobilelogin" ] && cmp -s "$f" "$f.orig-mobilelogin"; then write "$f" < "$f.orig-mobilelogin"; fi
 }
 
 # --------------------------------------------------------------- ficheros de cada sitio
@@ -103,7 +118,7 @@ prepare() {
   f="/etc/pam.d/$1"
   if [ ! -f "$f" ] || marked "$f"; then
     src="$(vendor_of "$1")" || { echo "No se encuentra la configuración PAM de $1" >&2; return 1; }
-    { echo "$MARK"; cat "$src"; } | write "$f"
+    { echo "$MARK"; cat "$src"; } | write "$f" || return 1
     rm -f "$f.orig-mobilelogin"
   fi
 }
@@ -122,7 +137,7 @@ mode_of() {  # off | on | strict
 # autenticación por el canje del token. Así sirve en cualquier distro.
 ovirt_write() {
   present gdm-password || { echo "No existe gdm-password (¿GNOME/GDM instalado?)" >&2; return 1; }
-  {
+  out="$({
     echo '#%PAM-1.0'
     echo '# Creado por MobileLogin a partir de gdm-password: GNOME canjea aquí el token de un'
     echo '# solo uso que recibió por D-Bus cuando el móvil aprobó el acceso.'
@@ -133,8 +148,9 @@ ovirt_write() {
     # Cuenta, contraseña y sesión, tal cual las tiene gdm-password (sin su autenticación ni
     # líneas o marcas de MobileLogin).
     content_of gdm-password | grep -Fvx "$MARK" \
-      | grep -Ev '^[[:blank:]]*-?auth[[:blank:]]|^@include[[:blank:]]+common-auth|pam_mobilelogin|^#%PAM'
-  } | write "$OVIRT"
+      | { grep -Ev '^[[:blank:]]*-?auth[[:blank:]]|^@include[[:blank:]]+common-auth|pam_mobilelogin|^#%PAM' || true; }
+  })" || return 1
+  printf '%s\n' "$out" | write "$OVIRT"
 }
 
 gdm_on() {
