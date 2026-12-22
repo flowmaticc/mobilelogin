@@ -8,8 +8,8 @@ Cada punto indica su origen. Estado: ⬜ por hacer · 🔎 analizado, sin correg
 
 | # | Tarea | Origen |
 | --- | --- | --- |
-| 0.1 | ⬜ Subir la rama `claude/laughing-lovelace-axezx5` (6 commits locales) y abrir PR | esta sesión |
-| 0.2 | ⬜ Quitar `docs/traspaso.md` antes de fusionar (es una nota temporal) | traspaso |
+| 0.1 | ✅ Subir la rama `claude/laughing-lovelace-axezx5` (6 commits locales) y abrir PR | esta sesión |
+| 0.2 | ✅ Quitar `docs/traspaso.md` antes de fusionar (es una nota temporal) | traspaso |
 
 ## 1. Correcciones ya analizadas (cada una con su prueba de regresión)
 
