@@ -382,6 +382,27 @@ volver a abrirla. La causa se ve en el código:
 
 Hay que comprobarlo con `.deb` y `.rpm`, actualizando con la app abierta.
 
+### Avisos sobre el móvil (no bloquean)
+
+Informan para que el usuario decida. Se muestran en el PC y en la app, se pueden descartar y no
+cambian qué puede aprobar el móvil. Lo que hoy se rechaza al vincular se sigue rechazando.
+
+| Aviso | Cómo saberlo | Fiabilidad |
+| --- | --- | --- |
+| Parche de seguridad antiguo (por ejemplo, más de 12 meses) | Al vincular, en la atestación; después, lo dice la app | Verificado solo al vincular |
+| Atestación sin comprobar contra la lista de revocación (sin Internet) | El PC ya lo anota; falta mostrarlo | Alta |
+| Certificado revocado **después** de vincular | El PC repite la consulta de vez en cuando, cuando tiene Internet | Alta |
+| Se ha vinculado un móvil nuevo | El PC avisa en el escritorio y a los otros móviles | Alta |
+| Móvil sin usar desde hace meses: ¿quitarlo? | Última conexión, en el PC | Alta |
+| Varias solicitudes rechazadas o «No he sido yo» seguidas | Registro del PC; sugiere cambiar la contraseña | Alta |
+| Las huellas del móvil han cambiado y hay que volver a vincular | Android invalida la clave; la app lo explica | Alta |
+| Depuración USB activada | Lo comprueba la app (ver 7.1 de la hoja de ruta) | Orientativa |
+
+«Orientativa» y lo que «dice la app» puede falsearse en un móvil ya comprometido: un aviso ausente
+no garantiza que el móvil sea seguro.
+
+Primero propondría: móvil nuevo vinculado, parche antiguo y revocación posterior.
+
 ## 8. Versiones y actualizaciones
 
 ### Cómo va hoy
