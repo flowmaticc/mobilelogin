@@ -95,6 +95,8 @@ CSS = """
 .ml-status { border-radius: 12px; padding: 14px 16px; background-color: alpha(#68c39a, .14); border: 1px solid #5a3350; }
 .ml-status.bad { background-color: alpha(#ee7a7a, .14); }
 .ml-stat { border-radius: 12px; padding: 12px 16px; background-color: #3d1b33; border: 1px solid #5a3350; }
+.ml-stat-btn { padding: 0; border-radius: 12px; }
+.ml-stat-btn:hover .ml-stat { border-color: #e95420; background-color: alpha(#e95420, .10); }
 .ml-stat-value { font-size: 1.9em; font-weight: 800; }
 .ml-chip { border-radius: 99px; padding: 1px 9px; font-size: 0.85em; font-weight: 700; background-color: #4a2640; color: #b8a5b0; }
 .ml-chip.ok { background-color: alpha(#68c39a, .22); color: #68c39a; }
@@ -126,6 +128,7 @@ ICON_PATHS = {
     "alarm": '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3L2 6M19 3l3 3"/>',
     "offline": '<path d="M2 2l20 20M8.5 16a6 6 0 0 1 4-1.5M5 12.5a11 11 0 0 1 4-2.3M12 20h.01"/>',
     "logout": '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+    "chevron": '<path d="M9 18l6-6-6-6"/>',
     "reboot": '<path d="M23 4v6h-6"/><path d="M20.5 15A9 9 0 1 1 18.4 5.6L23 10"/>',
 }
 MUTED, ACCENT, WHITE = "#b8a5b0", "#ff8a5c", "#ffffff"
@@ -517,7 +520,9 @@ class Window(Adw.ApplicationWindow):
         # Tres cifras
         stats = Gtk.Box(spacing=10, homogeneous=True)
         self.stat_phones = self.stat_card("Móviles conectados", stats)
-        self.stat_sites = self.stat_card("Sitios con el móvil", stats)
+        # Esta tarjeta es un botón: lleva a «Dónde se usa», donde se cambia.
+        self.stat_sites = self.stat_card("Sitios con móvil activado", stats, on_click=lambda *_: self.select("sitios"),
+                                         detail=True)
         self.stat_net = self.stat_card("Red actual", stats)
         g1 = Adw.PreferencesGroup()
         g1.add(stats)
@@ -547,12 +552,26 @@ class Window(Adw.ApplicationWindow):
         self.recent_group.set_header_suffix(more)
         return self.page(g0, g1, self.recent_group)
 
-    def stat_card(self, title, parent):
+    def stat_card(self, title, parent, on_click=None, detail=False):
+        """Tarjeta con una cifra. Con `on_click` es un botón; con `detail`, lleva debajo una línea
+        pequeña (`self.stat_sites_names`) que dice cuáles son."""
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["ml-stat"])
-        box.append(Gtk.Label(label=title, xalign=0, css_classes=["dim-label", "caption"]))
+        head = Gtk.Box(spacing=6)
+        head.append(Gtk.Label(label=title, xalign=0, hexpand=True, ellipsize=3, css_classes=["dim-label", "caption"]))
+        if on_click:
+            head.append(icon("chevron", MUTED, 14))
+        box.append(head)
         value = Gtk.Label(xalign=0, css_classes=["ml-stat-value"], label="—")
         box.append(value)
-        parent.append(box)
+        if detail:
+            self.stat_sites_names = Gtk.Label(xalign=0, wrap=True, css_classes=["dim-label", "caption"], label=" ")
+            box.append(self.stat_sites_names)
+        if on_click:
+            btn = Gtk.Button(child=box, css_classes=["flat", "ml-stat-btn"], tooltip_text="Ir a «Dónde se usa»")
+            btn.connect("clicked", on_click)
+            parent.append(btn)
+        else:
+            parent.append(box)
         return value
 
     def page_moviles(self):
@@ -865,8 +884,11 @@ class Window(Adw.ApplicationWindow):
             else:
                 row.set_active(mode == "on")
         self.switch_busy = False
-        active = sum(1 for m in state.values() if m.strip() in ("on", "strict"))
-        self.stat_sites.set_label(f"{active} de {len(state)}" if state else "—")
+        on_sites = [s for s, m in state.items() if m.strip() in ("on", "strict")]
+        self.stat_sites.set_label(f"{len(on_sites)} de {len(state)}" if state else "—")
+        short = {"gdm": "inicio y bloqueo", "sudo": "sudo", "polkit": "administrador", "ssh": "SSH"}
+        self.stat_sites_names.set_label(", ".join(short.get(s, s) for s in on_sites) if on_sites
+                                        else ("Ninguno: solo contraseña" if state else " "))
 
     def on_mode(self, row, _pspec, site):
         if self.switch_busy:
