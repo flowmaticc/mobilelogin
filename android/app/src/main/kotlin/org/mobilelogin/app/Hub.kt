@@ -15,7 +15,17 @@ import java.util.concurrent.ConcurrentHashMap
  * Todo vive en el proceso de la app: no se guarda nada de las solicitudes en disco.
  */
 object Hub {
-    data class Pending(val hostId: String, val challenge: Challenge, val code: String, val hostName: String)
+    /**
+     * `deadline`: cuándo vence, en milisegundos de `SystemClock.elapsedRealtime()` (reloj monótono de
+     * ESTE móvil). Se calcula al recibirla con los segundos que dice el PC, no con la hora del PC.
+     */
+    data class Pending(
+        val hostId: String,
+        val challenge: Challenge,
+        val code: String,
+        val hostName: String,
+        val deadline: Long = 0L,
+    )
 
     /** Conexión abierta con cada PC, por host_id. */
     val links = ConcurrentHashMap<String, Link>()

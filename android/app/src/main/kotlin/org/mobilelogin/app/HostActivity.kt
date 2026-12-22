@@ -214,8 +214,9 @@ class HostActivity : Activity() {
         val action = pendingAction ?: return
         // El reto tiene que ser exactamente lo que se pidió, para este PC, este móvil y este usuario.
         val ok = c.getString("action") == action && c.getString("host_id") == p.hostId &&
-            c.getString("device_id") == p.deviceId && c.getString("user") == p.user &&
-            c.getLong("expires_at") > System.currentTimeMillis() / 1000
+            c.getString("device_id") == p.deviceId && c.getString("user") == p.user
+        // El plazo no se mira con el reloj del móvil: el PC es quien decide si el reto vale (con el
+        // suyo) y un reloj distinto no debe impedir firmar.
         if (!ok) return finishAction("El reto del PC no corresponde a lo pedido; no se firma", false)
         pendingId = c.getString("action_id")
         val msg = Proto.actionMessage(c)

@@ -5,14 +5,25 @@
  * Diseño:
  *  - No tiene red ni criptografía propia: habla con mobilelogind por un socket Unix
  *    de root (/run/mobilelogin/ctl.sock). La firma la verifica el servicio.
- *  - Nunca bloquea el acceso por contraseña: si el servicio no está, no hay móvil o
- *    el tiempo se agota, devuelve PAM_IGNORE o PAM_AUTH_ERR y la pila sigue con
- *    pam_unix. Uso recomendado en /etc/pam.d/gdm-password, antes de common-auth:
+ *  - Por defecto no bloquea el acceso por contraseña: si el servicio no está, no hay
+ *    móvil o el tiempo se agota, devuelve PAM_IGNORE (o PAM_AUTH_ERR si el móvil rechaza)
+ *    y la pila sigue con pam_unix. Para esperar a lo sumo `timeout` segundos al móvil y,
+ *    si no llega, seguir con la contraseña (sudo, polkit, ssh):
  *
- *      auth [success=done default=ignore] pam_mobilelogin.so timeout=25
+ *      auth [success=done default=ignore] pam_mobilelogin.so mode=wait timeout=20
  *
- * Opciones: mode=wait|notify|token, timeout=N (s), socket=RUTA, debug.
- * GDM usa mode=notify en gdm-password (contraseña en paralelo) y mode=token en gdm-ovirtcred.
+ *  - Con `require` es «contraseña Y móvil»: se pone DESPUÉS de la contraseña y, sin la
+ *    aprobación del móvil (rechazo, caducidad, sin móvil o sin servicio), se deniega:
+ *
+ *      auth required pam_mobilelogin.so mode=wait require timeout=30
+ *
+ *  - Un `mode=` desconocido es un error de configuración (PAM_SERVICE_ERR): no se
+ *    interpreta como `wait`. El socket tiene plazo de conexión propio (no se cuelga si
+ *    la cola del servicio está llena) y el envío no genera SIGPIPE.
+ *
+ * Opciones: mode=wait|notify|token, require, timeout=N (s, 5–300), socket=RUTA, debug.
+ * GDM usa mode=notify en gdm-password (contraseña en paralelo) y mode=token en
+ * gdm-ovirtcred. En modo `require` el aviso y el resultado se muestran con pam_info/pam_error.
  */
 
 #define _GNU_SOURCE /* struct ucred */
@@ -20,8 +31,8 @@
 #include <security/pam_ext.h>
 #include <security/pam_modules.h>
 
-#include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,14 +64,16 @@ static int valid_name(const char *s) {
     if (s == NULL || *s == '\0' || strlen(s) > 32)
         return 0;
     for (; *s; s++)
-        if (!isalnum((unsigned char)*s) && *s != '.' && *s != '_' && *s != '-')
+        /* Rangos ASCII explícitos: isalnum() depende del idioma del proceso anfitrión. */
+        if (!((*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || *s == '.' ||
+              *s == '_' || *s == '-'))
             return 0;
     return 1;
 }
 
 static int write_all(int fd, const char *s, size_t n) {
     while (n > 0) {
-        ssize_t w = write(fd, s, n);
+        ssize_t w = send(fd, s, n, MSG_NOSIGNAL); /* sin SIGPIPE: no debe matar al programa anfitrión */
         if (w < 0) {
             if (errno == EINTR)
                 continue;
@@ -145,7 +158,12 @@ static int ctl_open(pam_handle_t *pamh, const struct opts *o, const char *req, s
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0)
         return -1;
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+    /* connect sin bloqueo: en un socket Unix devuelve EAGAIN si la cola del servicio está
+     * llena, en vez de dejar colgado el inicio de sesión. Después se vuelve a modo normal. */
+    int fl = fcntl(fd, F_GETFL);
+    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0 ||
+        connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+        fcntl(fd, F_SETFL, fl) != 0) {
         if (o->debug)
             pam_syslog(pamh, LOG_DEBUG, "servicio no disponible (%s)", strerror(errno));
         close(fd);
@@ -241,12 +259,12 @@ static int do_token(pam_handle_t *pamh, const struct opts *o) {
     }
     char req[160];
     int n = snprintf(req, sizeof(req), "{\"cmd\":\"redeem\",\"token\":\"%s\"}\n", token);
-    memset(token, 0, strlen(token));
+    explicit_bzero(token, strlen(token)); /* memset podría eliminarlo el compilador */
     free(token);
     if (n < 0 || (size_t)n >= sizeof(req))
         return PAM_AUTH_ERR;
     int fd = ctl_open(pamh, o, req, (size_t)n);
-    memset(req, 0, sizeof(req));
+    explicit_bzero(req, sizeof(req));
     if (fd < 0)
         return PAM_AUTH_ERR;
     struct reader r = {.fd = fd, .len = 0};
@@ -343,6 +361,11 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
         return do_notify(pamh, &o, quiet);
     if (strcmp(o.mode, "token") == 0)
         return do_token(pamh, &o);
+    if (strcmp(o.mode, "wait") != 0) {
+        /* Modo mal escrito: fallar cerrando, no caer en «wait» (F3). */
+        pam_syslog(pamh, LOG_ERR, "mode=%s desconocido", o.mode);
+        return PAM_SERVICE_ERR;
+    }
     int rc = do_wait(pamh, &o, quiet);
     /* «Contraseña y móvil»: la contraseña ya se comprobó antes en la pila; sin la
      * aprobación del móvil (rechazo, caducidad, sin móvil, sin servicio) se deniega. */

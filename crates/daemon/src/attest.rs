@@ -201,6 +201,9 @@ const TAG_EC_CURVE: u32 = 10;
 const TAG_NO_AUTH_REQUIRED: u32 = 503;
 const TAG_USER_AUTH_TYPE: u32 = 504;
 const TAG_AUTH_TIMEOUT: u32 = 505;
+const TAG_ORIGIN: u32 = 702;
+const ORIGIN_GENERATED: u64 = 0; // la clave nació dentro del hardware (no importada)
+const AUTH_PASSWORD: u64 = 1; // HardwareAuthenticatorType: PIN, patrón o contraseña
 const TAG_ROOT_OF_TRUST: u32 = 704;
 const TAG_APPLICATION_ID: u32 = 709;
 
@@ -324,10 +327,13 @@ fn check_key_description(ext_value: &[u8], challenge: &[u8], biometric: bool, si
     ensure!(hw.int_set(TAG_PURPOSE)?.contains(&PURPOSE_SIGN), "la clave no es de firma");
     ensure!(hw.int(TAG_ALGORITHM)? == Some(ALGORITHM_EC), "la clave no es EC");
     ensure!(hw.int(TAG_EC_CURVE)? == Some(EC_CURVE_P256), "la curva no es P-256");
+    // Una clave importada la conoce quien la importó: podría firmar fuera del móvil.
+    ensure!(hw.int(TAG_ORIGIN)? == Some(ORIGIN_GENERATED), "la clave no se generó en el hardware del móvil");
     if biometric {
         ensure!(!hw.has(TAG_NO_AUTH_REQUIRED) && !sw.has(TAG_NO_AUTH_REQUIRED), "la clave no exige autenticación");
         let types = hw.int(TAG_USER_AUTH_TYPE)?.unwrap_or(0);
         ensure!(types & AUTH_FINGERPRINT != 0, "la clave no exige biometría");
+        ensure!(types & AUTH_PASSWORD == 0, "la clave admite PIN o contraseña además de la biometría");
         ensure!(!hw.has(TAG_AUTH_TIMEOUT) && !sw.has(TAG_AUTH_TIMEOUT), "la clave no exige la huella en cada firma");
     }
 
@@ -722,15 +728,34 @@ mod tests {
 
     /// KeyDescription sintética y válida para pruebas.
     fn key_description(challenge: &[u8], hw_extra: Vec<Vec<u8>>, sw_extra: Vec<Vec<u8>>, locked: u8) -> Vec<u8> {
+        key_description_ext(challenge, 2, Some(0), hw_extra, sw_extra, locked)
+    }
+
+    /// Igual, con el tipo de autenticación y el origen de la clave a elegir.
+    fn key_description_con(challenge: &[u8], auth_type: u8, origin: Option<u8>, locked: u8) -> Vec<u8> {
+        key_description_ext(challenge, auth_type, origin, vec![], vec![], locked)
+    }
+
+    fn key_description_ext(
+        challenge: &[u8],
+        auth_type: u8,
+        origin: Option<u8>,
+        hw_extra: Vec<Vec<u8>>,
+        sw_extra: Vec<Vec<u8>>,
+        locked: u8,
+    ) -> Vec<u8> {
         let app = app_id(&[PKG], &[&SIGNER]);
         let rot = der(0x30, &[der(0x04, &[9; 32]), der(0x01, &[locked]), der(0x0A, &[0])].concat());
         let mut hw = vec![
             field(TAG_PURPOSE, der(0x31, &int(2))),
             field(TAG_ALGORITHM, int(3)),
             field(TAG_EC_CURVE, int(1)),
-            field(TAG_USER_AUTH_TYPE, int(2)),
+            field(TAG_USER_AUTH_TYPE, int(auth_type)),
             field(TAG_ROOT_OF_TRUST, rot),
         ];
+        if let Some(o) = origin {
+            hw.push(field(TAG_ORIGIN, int(o)));
+        }
         hw.extend(hw_extra);
         let mut sw = vec![field(TAG_APPLICATION_ID, der(0x04, &app))];
         sw.extend(sw_extra);
@@ -770,6 +795,12 @@ mod tests {
         assert!(check(&key_description(b"reto", vec![], vec![no_auth], 0xFF)).is_err(), "sin autenticación (software)");
         let timeout = field(TAG_AUTH_TIMEOUT, int(30));
         assert!(check(&key_description(b"reto", vec![timeout], vec![], 0xFF)).is_err(), "huella válida durante un tiempo");
+        // Biometría y también PIN (tipo 3): la huella no sería la única forma de aprobar.
+        assert!(check(&key_description_con(b"reto", 3, Some(0), 0xFF)).is_err(), "admite PIN");
+        assert!(check(&key_description_con(b"reto", 1, Some(0), 0xFF)).is_err(), "solo PIN");
+        // Clave importada o sin origen declarado: no se sabe que naciera en el hardware.
+        assert!(check(&key_description_con(b"reto", 2, Some(2), 0xFF)).is_err(), "clave importada");
+        assert!(check(&key_description_con(b"reto", 2, None, 0xFF)).is_err(), "sin origen");
         let mut trailing = key_description(b"reto", vec![], vec![], 0xFF);
         trailing.push(0);
         assert!(check(&trailing).is_err(), "bytes sobrantes");
@@ -882,6 +913,11 @@ mod tests {
             }
             check_path(&certs).unwrap_or_else(|e| panic!("{name}: ruta rechazada: {e}"));
             parse_description(&certs[0]).unwrap_or_else(|e| panic!("{name}: descripción rechazada: {e}"));
+            // Las cadenas reales declaran el origen en el hardware y es «generada» (0).
+            let ext = certs[0].extensions().iter().find(|e| e.oid.to_id_string() == KEY_DESCRIPTION_OID).unwrap();
+            let f = children(tlv_exact(ext.value).unwrap().value).unwrap();
+            let hw = AuthList::parse(f[7].value).unwrap();
+            assert_eq!(hw.int(TAG_ORIGIN).unwrap(), Some(ORIGIN_GENERATED), "{name}: origen de la clave");
             checked += 1;
         }
         assert!(checked >= 15, "solo se comprobaron {checked} cadenas reales");

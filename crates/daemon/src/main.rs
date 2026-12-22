@@ -21,7 +21,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, UnixListener, UnixStream};
@@ -91,8 +91,34 @@ struct State {
     trusted_networks: Mutex<Vec<TrustedNetwork>>,
     /// Retos de acciones pedidas desde los móviles, por identificador (un solo uso).
     actions: Mutex<HashMap<String, ActionChallenge>>,
+    /// Plazos monótonos de solicitudes y acciones (hoja del orden de bloqueo: se toma el último).
+    deadlines: Mutex<Deadlines>,
     next_conn: AtomicU64,
     my_uid: u32,
+}
+
+/// Plazos de las solicitudes y acciones medidos con el reloj MONÓTONO del equipo. El reloj de
+/// pared (el de `expires_at`, que va firmado) puede saltar: un NTP falso o un cambio de hora a
+/// mano lo llevaría hacia atrás y alargaría la validez de una solicitud ya vencida. Esto solo
+/// acorta: si el plazo monótono venció, la solicitud no vale aunque el reloj de pared diga otra cosa.
+/// Está en memoria; tras reiniciar el servicio quedan solo las comprobaciones con el reloj de pared.
+#[derive(Default)]
+struct Deadlines(HashMap<String, Instant>);
+
+impl Deadlines {
+    fn track(&mut self, id: &str, secs: i64, now: Instant) {
+        // De paso se olvidan los vencidos hace más de un minuto.
+        self.0.retain(|_, d| *d + Duration::from_secs(60) > now);
+        self.0.insert(id.to_string(), now + Duration::from_secs(secs.max(0) as u64));
+    }
+
+    fn expired(&self, id: &str, now: Instant) -> bool {
+        self.0.get(id).is_some_and(|d| now > *d)
+    }
+
+    fn forget(&mut self, id: &str) {
+        self.0.remove(id);
+    }
 }
 
 // Orden de bloqueo para evitar interbloqueos: db → phones → waiters.
@@ -172,6 +198,12 @@ fn pair_device(
         "nombre de dispositivo no válido"
     );
     ensure!(auth_pub != conn_pub, "las dos claves del móvil deben ser distintas");
+    // Primero lo barato: sin un código de emparejamiento vigente no se hace nada más (ni
+    // atestación ni `curl`), así que quien no lo tiene no puede ocupar el servicio.
+    ensure!(
+        db::pairing_valid(&st.db.lock_ok(), &sha256_hex(secret))?,
+        "código de emparejamiento no válido, ya usado o caducado"
+    );
     let msg = pair_message(&st.host_id, nonce, secret, auth_pub, conn_pub);
     verify(conn_pub, &msg, conn_proof).context("prueba de la clave de conexión no válida")?;
     verify(auth_pub, &msg, auth_proof).context("prueba de la clave de autorización no válida")?;
@@ -291,7 +323,10 @@ fn handle_decision(
     decision: Decision,
     signature: &str,
 ) -> Result<()> {
-    let outcome = {
+    // El `waiter` se retira dentro del mismo bloqueo de la base que la decisión: `authenticate`
+    // hace lo mismo al vencer su plazo, así que o gana la decisión (y recibe el resultado) o
+    // gana el vencimiento (y la decisión se rechaza). Nunca se emite un token por error.
+    let (outcome, waiter) = {
         let db = st.db.lock_ok();
         let r = (|| -> Result<Outcome> {
             // El mensaje firmado se reconstruye desde la base de datos, nunca desde el móvil.
@@ -299,7 +334,7 @@ fn handle_decision(
             if state != "pending" {
                 bail!("la solicitud ya no está pendiente (estado: {state}); posible repetición");
             }
-            if now() > ch.expires_at {
+            if now() > ch.expires_at || st.deadlines.lock_ok().expired(request_id, Instant::now()) {
                 db::finish_if_pending(&db, request_id, "expired")?;
                 bail!("la solicitud ha caducado");
             }
@@ -335,7 +370,9 @@ fn handle_decision(
                 db::audit(&db, "decision_rejected", None, Some(device_id), Some(request_id), &format!("{e:#}"))?;
             }
         }
-        r?
+        let outcome = r?;
+        st.deadlines.lock_ok().forget(request_id);
+        (outcome, st.waiters.lock_ok().remove(request_id))
     };
     // Los demás móviles del usuario ya no necesitan mostrar el aviso.
     {
@@ -347,7 +384,6 @@ fn handle_decision(
             }
         }
     }
-    let waiter = st.waiters.lock_ok().remove(request_id);
     match waiter {
         Some(w) => {
             let _ = w.send(outcome);
@@ -411,13 +447,19 @@ fn notify(st: &State, user: &str, service: &str, timeout_s: u64) -> Result<CtlRe
         expires_at: t + timeout_s,
     };
     db::insert_request(&db, &ch)?;
+    st.deadlines.lock_ok().track(&ch.request_id, timeout_s, Instant::now());
     db::audit(&db, "request_created", Some(user), None, Some(&ch.request_id), &format!("{service} (sin bloqueo)"))?;
     let code = ch.display_code();
     let sent = targets
         .iter()
         .filter(|tx| {
-            tx.send(ToPhone::AuthRequest { challenge: ch.clone(), host_name: st.host_name.clone(), code: code.clone() })
-                .is_ok()
+            tx.send(ToPhone::AuthRequest {
+                challenge: ch.clone(),
+                host_name: st.host_name.clone(),
+                code: code.clone(),
+                expires_in: Some(timeout_s),
+            })
+            .is_ok()
         })
         .count();
     Ok(CtlResponse::Pending { request_id: ch.request_id, code, devices: sent })
@@ -517,15 +559,17 @@ where
             auth_attestation,
             conn_attestation,
         } => {
-            let reply = match pair_device(
+            // Verifica certificados y puede ejecutar `curl` (hasta 5 s): se avisa al ejecutor
+            // para que no deje sin hilos a los demás (PAM incluido).
+            let reply = match tokio::task::block_in_place(|| pair_device(
                 &st, &nonce, v, &secret, &device_name, &auth_pubkey, &conn_pubkey,
                 attestation.as_deref(), &conn_proof, &auth_proof,
                 auth_attestation.as_ref(), conn_attestation.as_ref(),
-            ) {
+            )) {
                 Ok((device_id, user)) => ToPhone::Paired { device_id, user },
                 Err(e) => {
                     let db = st.db.lock_ok();
-                    db::audit(&db, "pair_failed", None, None, None, &format!("{peer}: {e:#}"))?;
+                    audit_unauth(&db, "pair_failed", None, &format!("{peer}: {e:#}"))?;
                     ToPhone::Error { message: format!("{e:#}") }
                 }
             };
@@ -554,7 +598,7 @@ where
             Err(e) => {
                 {
                     let db = st.db.lock_ok();
-                    db::audit(&db, "login_failed", None, Some(&device_id), None, &format!("{peer}: {e:#}"))?;
+                    audit_unauth(&db, "login_failed", Some(&device_id), &format!("{peer}: {e:#}"))?;
                 }
                 send_json(&mut fr, &ToPhone::Error { message: format!("{e:#}") }).await?;
                 return Ok(());
@@ -584,7 +628,17 @@ where
     };
     for ch in waiting {
         let code = ch.display_code();
-        let _ = tx.send(ToPhone::AuthRequest { challenge: ch, host_name: st.host_name.clone(), code });
+        // Los segundos que quedan, con el reloj monótono si lo conocemos y, si no, con el de pared.
+        let left = {
+            let d = st.deadlines.lock_ok();
+            if d.expired(&ch.request_id, Instant::now()) {
+                continue;
+            }
+            d.0.get(&ch.request_id)
+                .map(|dl| dl.saturating_duration_since(Instant::now()).as_secs() as i64)
+                .unwrap_or_else(|| (ch.expires_at - now()).max(0))
+        };
+        let _ = tx.send(ToPhone::AuthRequest { challenge: ch, host_name: st.host_name.clone(), code, expires_in: Some(left) });
     }
     st.phones.lock_ok().insert(device_id.clone(), Phone { user, tx, conn });
 
@@ -614,7 +668,8 @@ where
                         send_update(&st, &mut fr).await?
                     }
                     Some(FromPhone::ActionRequest { action }) => {
-                        let reply = action_request(&st, &device_id, action)
+                        // `id` y `loginctl` son procesos externos: no bloquean un hilo del ejecutor.
+                        let reply = tokio::task::block_in_place(|| action_request(&st, &device_id, action))
                             .unwrap_or_else(|e| ToPhone::ActionResult { action_id: String::new(), ok: false, message: format!("{e:#}") });
                         send_json(&mut fr, &reply).await?
                     }
@@ -788,6 +843,7 @@ fn action_request(st: &State, device_id: &str, action: PcAction) -> Result<ToPho
         // Como mucho unas pocas pendientes por móvil: no hace falta más y evita acumularlas.
         ensure!(a.values().filter(|c| c.device_id == device_id).count() < 4, "demasiadas acciones pendientes");
         a.insert(ch.action_id.clone(), ch.clone());
+        st.deadlines.lock_ok().track(&ch.action_id, ACTION_TTL, Instant::now());
     }
     let db = st.db.lock_ok();
     db::audit(&db, "action_requested", Some(&ch.user), Some(device_id), None, action.as_str())?;
@@ -802,6 +858,7 @@ fn action_confirm(st: &State, device_id: &str, action_id: &str, signature: &str)
     let r = (|| -> Result<()> {
         ensure!(ch.device_id == device_id, "la acción es de otro móvil");
         ensure!(now() <= ch.expires_at, "la acción ha caducado");
+        ensure!(!st.deadlines.lock_ok().expired(action_id, Instant::now()), "la acción ha caducado");
         let d = db::get_device(&db, device_id)?.ok_or_else(|| anyhow!("dispositivo desconocido"))?;
         ensure!(!d.revoked, "dispositivo revocado");
         ensure!(d.user == ch.user, "el móvil ya no es de {}", ch.user);
@@ -883,6 +940,7 @@ where
     let targets: Vec<mpsc::UnboundedSender<ToPhone>> = {
         let db = st.db.lock_ok();
         db::insert_request(&db, &ch)?;
+        st.deadlines.lock_ok().track(&ch.request_id, timeout_s as i64, Instant::now());
         db::audit(&db, "request_created", Some(&user), None, Some(&ch.request_id), &ch.service)?;
         let phones = st.phones.lock_ok();
         phones
@@ -908,18 +966,23 @@ where
         .await;
     }
 
-    let (wtx, wrx) = oneshot::channel();
+    let (wtx, mut wrx) = oneshot::channel();
     st.waiters.lock_ok().insert(ch.request_id.clone(), wtx);
     let sent = targets
         .iter()
         .filter(|tx| {
-            tx.send(ToPhone::AuthRequest { challenge: ch.clone(), host_name: st.host_name.clone(), code: code.clone() })
-                .is_ok()
+            tx.send(ToPhone::AuthRequest {
+                challenge: ch.clone(),
+                host_name: st.host_name.clone(),
+                code: code.clone(),
+                expires_in: Some(timeout_s as i64),
+            })
+            .is_ok()
         })
         .count();
     send_json(fr, &CtlResponse::Pending { request_id: ch.request_id.clone(), code, devices: sent }).await?;
 
-    let (outcome, detail) = match tokio::time::timeout(Duration::from_secs(timeout_s), wrx).await {
+    let (outcome, detail) = match tokio::time::timeout(Duration::from_secs(timeout_s), &mut wrx).await {
         Ok(Ok(Outcome::Approved)) => {
             let db = st.db.lock_ok();
             if db::consume(&db, &ch.request_id)? {
@@ -932,11 +995,22 @@ where
         Ok(Ok(Outcome::Denied)) => (Outcome::Denied, "rechazada en el móvil".to_string()),
         Ok(Ok(o)) => (o, String::new()),
         _ => {
-            st.waiters.lock_ok().remove(&ch.request_id);
+            // Con el bloqueo de la base, igual que `handle_decision`: o vence la solicitud o
+            // ya la había decidido el móvil (y entonces el resultado está en el canal).
             let db = st.db.lock_ok();
-            db::finish_if_pending(&db, &ch.request_id, "expired")?;
-            db::audit(&db, "request_expired", Some(&user), None, Some(&ch.request_id), "")?;
-            (Outcome::Expired, "nadie respondió a tiempo".to_string())
+            st.waiters.lock_ok().remove(&ch.request_id);
+            let expired = db::finish_if_pending(&db, &ch.request_id, "expired")?;
+            match (expired, wrx.try_recv()) {
+                (false, Ok(Outcome::Approved)) if db::consume(&db, &ch.request_id)? => {
+                    db::audit(&db, "request_consumed", Some(&user), None, Some(&ch.request_id), "")?;
+                    (Outcome::Approved, "aprobada con la huella en el móvil".to_string())
+                }
+                (false, Ok(Outcome::Denied)) => (Outcome::Denied, "rechazada en el móvil".to_string()),
+                _ => {
+                    db::audit(&db, "request_expired", Some(&user), None, Some(&ch.request_id), "")?;
+                    (Outcome::Expired, "nadie respondió a tiempo".to_string())
+                }
+            }
         }
     };
     send_json(fr, &CtlResponse::Result { outcome, detail }).await
@@ -1057,6 +1131,50 @@ impl CtlLimits {
         *n += 1;
         Some(CtlPermit { _slot: slot, uid_slot: Some((uid, self.per_uid.clone())) })
     }
+}
+
+/// Fallos de acceso sin autenticar que se anotan en la auditoría por minuto. Cualquier cliente
+/// TLS puede provocarlos; sin tope, una avalancha llenaría el disco y desplazaría de la
+/// auditoría (limitada a 50 000 filas) los registros legítimos.
+const MAX_FAILED_AUDIT_PER_MIN: u32 = 20;
+
+struct FailLimiter {
+    minute: i64,
+    count: u32,
+    dropped: u32,
+}
+
+impl FailLimiter {
+    /// ¿Se anota este fallo? Devuelve también cuántos se omitieron en el minuto anterior
+    /// (para dejar una sola fila de resumen).
+    fn admit(&mut self, t: i64) -> (bool, u32) {
+        let mut previous = 0;
+        if t / 60 != self.minute {
+            previous = self.dropped;
+            *self = FailLimiter { minute: t / 60, count: 0, dropped: 0 };
+        }
+        if self.count < MAX_FAILED_AUDIT_PER_MIN {
+            self.count += 1;
+            (true, previous)
+        } else {
+            self.dropped += 1;
+            (false, previous)
+        }
+    }
+}
+
+static FAILED_AUDIT: Mutex<FailLimiter> = Mutex::new(FailLimiter { minute: 0, count: 0, dropped: 0 });
+
+/// Anota un fallo de un cliente sin autenticar (`login_failed`, `pair_failed`) con límite.
+fn audit_unauth(db: &rusqlite::Connection, event: &str, device_id: Option<&str>, detail: &str) -> Result<()> {
+    let (admitted, previous) = FAILED_AUDIT.lock_ok().admit(now());
+    if previous > 0 {
+        db::audit(db, "failed_attempts_omitted", None, None, None, &format!("{previous} intentos fallidos sin anotar en el minuto anterior"))?;
+    }
+    if admitted {
+        db::audit(db, event, None, device_id, None, detail)?;
+    }
+    Ok(())
 }
 
 /// Registro con límite: como mucho 30 mensajes por minuto, para que una avalancha de
@@ -1247,6 +1365,7 @@ async fn main() -> Result<()> {
         waiters: Mutex::new(HashMap::new()),
         token_watchers: Mutex::new(Vec::new()),
         actions: Mutex::new(HashMap::new()),
+        deadlines: Mutex::new(Deadlines::default()),
         trusted_networks: Mutex::new(trusted_networks),
         next_conn: AtomicU64::new(1),
         my_uid,
@@ -1370,6 +1489,33 @@ mod tests {
         let r2 = l.try_admit(0, true);
         assert!(r1.is_some() && r2.is_some());
         assert!(l.try_admit(0, true).is_none());
+    }
+
+    #[test]
+    fn los_plazos_monotonos_no_se_alargan_con_el_reloj_de_pared() {
+        let mut d = Deadlines::default();
+        let t0 = Instant::now();
+        d.track("a", 10, t0);
+        assert!(!d.expired("a", t0 + Duration::from_secs(9)));
+        assert!(d.expired("a", t0 + Duration::from_secs(11)), "vence con el reloj monótono");
+        assert!(!d.expired("desconocida", t0 + Duration::from_secs(1000)), "sin plazo registrado no decide");
+        d.forget("a");
+        assert!(!d.expired("a", t0 + Duration::from_secs(11)));
+        // Se limpian los vencidos hace más de un minuto.
+        d.track("b", 5, t0);
+        d.track("c", 5, t0 + Duration::from_secs(120));
+        assert!(!d.0.contains_key("b"));
+    }
+
+    #[test]
+    fn los_fallos_sin_autenticar_tienen_tope_por_minuto() {
+        let mut l = FailLimiter { minute: 0, count: 0, dropped: 0 };
+        let t = 6000; // minuto 100
+        let admitidos = (0..1000).filter(|_| l.admit(t).0).count();
+        assert_eq!(admitidos, MAX_FAILED_AUDIT_PER_MIN as usize);
+        // Al minuto siguiente se admite de nuevo y se informa de los omitidos una sola vez.
+        assert_eq!(l.admit(t + 60), (true, 1000 - MAX_FAILED_AUDIT_PER_MIN));
+        assert_eq!(l.admit(t + 61), (true, 0));
     }
 
     #[test]

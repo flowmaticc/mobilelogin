@@ -109,7 +109,7 @@ object Notifications {
             Intent(ctx, DenyReceiver::class.java).putExtra(ApprovalActivity.EXTRA_ID, requestId),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val left = (p.challenge.expiresAt - System.currentTimeMillis() / 1000).coerceAtLeast(1)
+        val left = ((p.deadline - android.os.SystemClock.elapsedRealtime()) / 1000).coerceAtLeast(1)
         val n = Notification.Builder(ctx, CH_REQ)
             .setSmallIcon(R.drawable.ic_stat_mobilelogin)
             .setContentTitle("Solicitud de acceso · código ${p.code}")

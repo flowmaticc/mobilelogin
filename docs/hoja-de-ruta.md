@@ -1,0 +1,85 @@
+# Hoja de ruta de MobileLogin
+
+Ordenada el 2026-12-22. Criterio: primero lo ya analizado y pequeño (con prueba), después lo que
+falta demostrar, luego lo nuevo, y al final lo que se pidió dejar para el último o es muy grande.
+Cada punto indica su origen. Estado: ⬜ por hacer · 🔎 analizado, sin corregir.
+
+## 0. Cerrar la sesión actual
+
+| # | Tarea | Origen |
+| --- | --- | --- |
+| 0.1 | ✅ Subir la rama `claude/laughing-lovelace-axezx5` (6 commits locales) y abrir PR | esta sesión |
+| 0.2 | ✅ Quitar `docs/traspaso.md` antes de fusionar (es una nota temporal) | traspaso |
+
+## 1. Correcciones ya analizadas (cada una con su prueba de regresión)
+
+| # | Tarea | Gravedad | Origen |
+| --- | --- | --- | --- |
+| 1.1 | ✅ D2: comprobar el código de emparejamiento antes de la atestación y `curl`; subprocesos a `spawn_blocking` | Media | `analisis/daemon.md` |
+| 1.2 | ✅ D3: carrera entre vencimiento de espera y token emitido | Baja | ídem |
+| 1.3 | ✅ D4: exigir `userAuthType == FINGERPRINT` y `ORIGIN == GENERADA` en la atestación | Baja | ídem |
+| 1.4 | ✅ G5–G7: `strict gdm` devuelve error, coincidencia exacta de líneas, borrar `.orig` al restaurar | Baja | `analisis/mobilelogin-gdm.md` |
+| 1.5 | ✅ F4–F6: cabecera del módulo PAM, `explicit_bzero`, comparar rangos ASCII | Baja | `analisis/pam_mobilelogin.md` |
+| 1.6 | ✅ D6, D7: no ocultar errores de `ALTER TABLE`; limitar capacidades del servicio | Baja | `analisis/daemon.md` |
+| 1.7 | ✅ D5, D8: documentar (redes de confianza no frenan a quien clona la MAC; la clave TLS está en la base) | Info | ídem |
+| 1.8 | ✅ Issue 17: «Archivos del programa» en `.rpm` (`rpm -V`, contar archivos borrados) | Media | GitHub |
+
+## 2. Demostrar lo que falta (pruebas)
+
+| # | Tarea | Origen |
+| --- | --- | --- |
+| 2.1 | ✅ 4 de 6 hechas (12, 17, 27, 68); faltan 48 y 54 (necesitan GNOME con D-Bus y un móvil): 6 pruebas dinámicas de `docs/red-team.md`: token en bloqueo de otro usuario (12), QR caducado (17), pérdida del móvil (27, 68), token solo a gnome-shell (48), actualización con trozos alterados (54) | red team |
+| 2.2 | ✅ `scripts/prueba-pam.sh` para todos los sitios: aprobar, rechazar, contraseña buena y mala, sin móvil, sin respuesta, otro usuario, `off` deja los ficheros idénticos | notas otras distros |
+| 2.3 | ⬜ Probar en GDM, bloqueo, `sudo`, polkit y `sshd` reales con móvil (los cambios de F1–F3 y G1–G2 solo se probaron con simulación) | traspaso |
+| 2.4 | 🔎 Revisar las releases de GitHub: faltan las entradas de v0.2.3 a v0.1.0 | notas |
+
+## 3. Mejoras de producto
+
+| # | Tarea | Origen |
+| --- | --- | --- |
+| 3.1 | ⬜ Detección inmediata del PC por el móvil: primero medir (Pixel 10 y A7) los 9 escenarios wifi/datos; después reintento con espera creciente, búsqueda al conectar a una wifi y última IP + mDNS en paralelo | idea 5 |
+| 3.2 | ✅ Implementada en `gui/mobilelogin-settings` (menú lateral, 7 páginas, tema Ubuntu, logo arriba a la izquierda). Falta probarla instalada, con el servicio y pkexec reales, y el interruptor de acciones desde el móvil (pide servicio). Rediseño de la app de escritorio: maqueta HTML con todos los menús → revisión → implementación (`gui/mobilelogin-settings`) | idea 4 |
+| 3.1b | ✅ App Android sin depender del reloj absoluto del PC, plazos monótonos en el demonio y aviso en el escritorio; falta probar la APK nueva en el móvil (ver `pruebas-deteccion-movil.md`) | pruebas con el Pixel |
+| 3.3 | ⬜ Decidir si «contraseña y móvil» se extiende al inicio de sesión (hoy se excluye para poder recuperar el equipo) | idea 1 |
+
+## 4. Análisis línea a línea del resto del proyecto
+
+Requisito transversal para publicar. Hechos: `pam/`, `packaging/mobilelogin-gdm`, `crates/daemon`.
+
+| # | Por analizar | Por qué en este orden |
+| --- | --- | --- |
+| 4.1 | `packaging/lib/*` (`post-install`, `pre-remove`), `mobilelogin-update`, `mobilelogin-firewall`, `mobilelogin-credentials`, `stage.sh` | corren como root al instalar |
+| 4.2 | `crates/ctl`, `crates/proto` | frontera con el demonio y PAM |
+| 4.3 | `gui/*` | interfaz que usa `pkexec` |
+| 4.4 | `android/` | último y más grande |
+| 4.5 | `crates/phone-sim`, scripts, CI | de pruebas |
+
+## 5. Publicación en Debian y Ubuntu (`publicacion-debian-ubuntu.md`)
+
+Objetivo: Debian unstable y Ubuntu 27.10 (Ubuntu 27.04 deja de importar de Debian el 2027-02-25).
+Depende de los puntos 1 y 4.
+
+| # | Bloqueo | Qué hacer |
+| --- | --- | --- |
+| 5.1 | B1 | Crear `debian/` con debhelper (paquete fuente) |
+| 5.2 | B6, B8 | Rediseñar `postinst`/`prerm`: no tocar ficheros PAM de otros paquetes; usar `dh_installsystemd` |
+| 5.3 | B4, B5, B7 | Quitar del paquete de la distro el actualizador, la APK y los cambios de cortafuegos |
+| 5.4 | B2, B3 | Compilar sin red con los crates de Debian (`rusqlite` 0.40, `qrcode` 0.14, `base64` 0.23) |
+| 5.5 | B9 | Excluir `gradle-wrapper.jar` del tarball (`Files-Excluded`) |
+| 5.6 | `lintian` | binarios sin símbolos, copyright, changelog, páginas de manual, conffile de autostart |
+| 5.7 | Trámite | ITP, mentors.debian.net, padrino (RFS), cola NEW; Ubuntu por sincronización |
+
+## 6. Otras distribuciones y servidores (`notas/siguientes-pasos-otras-distros.md`)
+
+VM por distribución (Debian 13, Fedora con SELinux, Arch, Ubuntu Server, Kubuntu); política SELinux y
+AppArmor; repositorios firmados con GPG (APT y DNF); KDE y otros escritorios; móvil fuera de la red
+local; responder mDNS propio sin avahi; sistemas sin systemd (baja prioridad).
+
+## 7. Al final, por petición
+
+| # | Tarea | Motivo de dejarlo último |
+| --- | --- | --- |
+| 7.1 | ⬜ Endurecer la app Android contra peticiones falsas: enlace `mobilelogin://pair` abierto por otras apps, `filterTouchesWhenObscured`, aviso con depuración USB activa | Evita perder el control del móvil de pruebas mientras se prueba lo demás |
+| 7.2 | ⬜ Auditoría red team externa e independiente (la actual es interna) | Cuando lo anterior esté cerrado |
+
+Aceptado, no se hace: Play Protect pide confirmación en cada versión; no se publica en Play Store.

@@ -311,10 +311,18 @@ class LinkService : Service() {
         val code = m.getString("code")
         if (c.hostId != p.hostId) return Hub.note("Solicitud ignorada: viene de otro equipo")
         if (Proto.displayCode(c) != code) return Hub.note("Solicitud ignorada: el código no corresponde")
-        val left = c.expiresAt - System.currentTimeMillis() / 1000
+        // Plazo: el PC dice cuántos segundos le quedan (`expires_in`); si no (PC antiguo), se usa la
+        // duración del desafío. Se cuenta con el reloj de ESTE móvil desde que llega, así que no
+        // depende de que el reloj del PC coincida con el del móvil, y un PC no puede dejar una
+        // solicitud visible más de MAX_REQUEST_SECONDS. El PC es quien decide si vale (con su reloj).
+        val advertised = if (m.has("expires_in")) m.getLong("expires_in") else c.expiresAt - c.createdAt
+        val left = advertised.coerceAtMost(MAX_REQUEST_SECONDS)
         if (left <= 0) return Hub.note("Solicitud ignorada: ya había caducado")
 
-        val pending = Hub.Pending(p.hostId, c, code, m.optString("host_name", p.hostName))
+        val pending = Hub.Pending(
+            p.hostId, c, code, m.optString("host_name", p.hostName),
+            deadline = android.os.SystemClock.elapsedRealtime() + left * 1000,
+        )
         Hub.pending[c.requestId] = pending
         Hub.note("Solicitud de ${pending.hostName}: ${c.user} (${c.service}), código $code", p.hostId)
         main.postDelayed({ Hub.expire(this, c.requestId) }, left * 1000)
@@ -327,6 +335,9 @@ class LinkService : Service() {
     }
 
     companion object {
+        /** Máximo que se muestra una solicitud: lo que el PC permite como mucho (5 min). */
+        private const val MAX_REQUEST_SECONDS = 300L
+
         /** Estado de un PC que ya no acepta este móvil (por ejemplo, porque lo quitó). */
         const val REJECTED_PREFIX = "Este PC ya no acepta este móvil"
 
