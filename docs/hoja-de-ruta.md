@@ -28,10 +28,10 @@ Cada punto indica su origen. Estado: ⬜ por hacer · 🔎 analizado, sin correg
 
 | # | Tarea | Origen |
 | --- | --- | --- |
-| 2.1 | ⬜ 6 pruebas dinámicas de `docs/red-team.md`: token en bloqueo de otro usuario (12), QR caducado (17), pérdida del móvil (27, 68), token solo a gnome-shell (48), actualización con trozos alterados (54) | red team |
-| 2.2 | ⬜ `scripts/prueba-pam.sh` para todos los sitios: aprobar, rechazar, contraseña buena y mala, sin móvil, sin respuesta, otro usuario, `off` deja los ficheros idénticos | notas otras distros |
+| 2.1 | ✅ 4 de 6 hechas (12, 17, 27, 68); faltan 48 y 54 (necesitan GNOME con D-Bus y un móvil): 6 pruebas dinámicas de `docs/red-team.md`: token en bloqueo de otro usuario (12), QR caducado (17), pérdida del móvil (27, 68), token solo a gnome-shell (48), actualización con trozos alterados (54) | red team |
+| 2.2 | ✅ `scripts/prueba-pam.sh` para todos los sitios: aprobar, rechazar, contraseña buena y mala, sin móvil, sin respuesta, otro usuario, `off` deja los ficheros idénticos | notas otras distros |
 | 2.3 | ⬜ Probar en GDM, bloqueo, `sudo`, polkit y `sshd` reales con móvil (los cambios de F1–F3 y G1–G2 solo se probaron con simulación) | traspaso |
-| 2.4 | ⬜ Revisar las releases de GitHub: faltan las entradas de v0.2.3 a v0.1.0 | notas |
+| 2.4 | 🔎 Revisar las releases de GitHub: faltan las entradas de v0.2.3 a v0.1.0 | notas |
 
 ## 3. Mejoras de producto
 

@@ -34,7 +34,7 @@ Esto es una revisión interna, no una auditoría independiente.
 | 9 | Ficheros PAM fuera de `/etc/pam.d` (openSUSE, polkit en Ubuntu) | Copia marcada en `/etc`, que se borra al desactivar | M (openSUSE) |
 | 10 | `sudo -i` que solo delega en `sudo` | No se toca (hereda) | M (Fedora) |
 | 11 | El módulo solo pregunta por el usuario de PAM, validado | Nombre validado igual en el módulo y en el servicio | D (F-8: el móvil no aprueba a otro usuario) |
-| 12 | Token de GNOME canjeado en la pantalla de bloqueo de OTRO usuario | Rechazado (el usuario debe coincidir) | D (`do_token`) · P dinámica con dos sesiones |
+| 12 | Token de GNOME canjeado en la pantalla de bloqueo de OTRO usuario | Rechazado (el usuario debe coincidir) | A (`scripts/prueba-red-team-dinamica.sh`: token de otro usuario, reutilizado, inventado y caducado) |
 | 13 | Aprobación con contraseña escrita a la vez (GDM en paralelo) | Gana lo primero y la solicitud se cancela | M (Pixel, 0.2.x) |
 | 14 | Otros módulos PAM ajenos que devuelvan `PAM_IGNORE` (p. ej. pam_pkcs11) | MobileLogin no convierte un fallo en éxito | D (`required`/`[success=done default=ignore]`) |
 | 15 | SELinux: sshd, pantalla de inicio y polkit pueden hablar con el servicio, y nadie más gana permisos | Política propia `mobilelogind_t` | M (Fedora 45, openSUSE) |
@@ -44,7 +44,7 @@ Esto es una revisión interna, no una auditoría independiente.
 | # | Prueba | Resultado esperado | Cómo |
 | --- | --- | --- | --- |
 | 16 | Reutilizar un QR ya usado | Rechazado | A (F-1) |
-| 17 | QR caducado (5 min) | Rechazado | D (`take_pairing` con caducidad) · P dinámica |
+| 17 | QR caducado (5 min) | Rechazado | A (`scripts/prueba-red-team-dinamica.sh`) |
 | 18 | Un usuario normal crea un código de vinculación | Denegado (solo root) | A (RT-06) |
 | 19 | Vincular con una app de otra firma | Rechazado | M (Galaxy A7 real) + A (tests) |
 | 20 | Vincular sin conocer la firma oficial (falta `apk.json`) | Rechazado | A (F-13) |
@@ -54,7 +54,7 @@ Esto es una revisión interna, no una auditoría independiente.
 | 24 | Móvil revocado intenta conectar o aprobar | Rechazado; su conexión se corta | A (F-9) |
 | 25 | Quitar un móvil desde el propio móvil (con huella) | Revocado en el PC y en el móvil | M (A7 real; fallo de respuesta perdida corregido) |
 | 26 | Un usuario quita el móvil de otro | Denegado | A (RT-08) |
-| 27 | Reinstalar la app o perder el móvil | Claves nuevas; el viejo se quita desde el PC | D · P dinámica de pérdida |
+| 27 | Reinstalar la app o perder el móvil | Claves nuevas; el viejo se quita desde el PC | A (`scripts/prueba-red-team-dinamica.sh`: el móvil revocado desde el PC ya no aprueba) |
 
 ## 3. Protocolo y criptografía (12)
 
@@ -120,7 +120,7 @@ Esto es una revisión interna, no una auditoría independiente.
 
 | # | Prueba | Resultado esperado | Cómo |
 | --- | --- | --- | --- |
-| 68 | Perder el móvil con modo estricto activo | Recuperación por consola o modo de recuperación | D ([modo-estricto.md](modo-estricto.md)) · P dinámica |
+| 68 | Perder el móvil con modo estricto activo | Recuperación por consola o modo de recuperación | A (`scripts/prueba-pam.sh`: en estricto, sin móvil o sin servicio no se entra) + D (recuperación por consola, [modo-estricto.md](modo-estricto.md)) |
 | 69 | Cambiar el modo de un sitio sin ser administrador | Denegado | D (pkexec/root) |
 | 70 | Agotar el socket con conexiones ociosas | root (PAM) sigue atendido | A (RT-11) |
 | 71 | Leer la base de datos o modificar el programa como usuario | Denegado | A (RT-10) |
@@ -133,9 +133,9 @@ Esto es una revisión interna, no una auditoría independiente.
 
 | | Número |
 | --- | --- |
-| Automatizadas (A) | 40 |
+| Automatizadas (A) | 44 |
 | Comprobadas a mano (M, sin A) | 20 |
 | Por diseño o código (D, sin A ni M) | 15 |
-| Con una parte dinámica pendiente (P) | 6 |
+| Con una parte dinámica pendiente (P) | 2 |
 
-Pendientes de prueba dinámica: token en la pantalla de bloqueo de otro usuario (12), QR caducado (17), pérdida de móvil (27 y 68), entrega del token solo a gnome-shell (48) y actualización de la app con trozos alterados (54). Ninguna de estas tiene un fallo conocido: falta demostrarlas con una prueba reproducible.
+Pendientes de prueba dinámica: entrega del token solo a gnome-shell (48; necesita una sesión de GNOME con D-Bus) y actualización de la app con trozos alterados (54; el control está en la app Android y necesita un móvil o emulador). Ninguna tiene un fallo conocido: falta demostrarlas con una prueba reproducible. Las pruebas 12, 17, 27 y 68 se demostraron el 2026-12-22 (Ubuntu 26.04, móvil simulado).
