@@ -33,8 +33,25 @@ object Hub {
     /** Estado legible de cada PC, por host_id. */
     val statuses = ConcurrentHashMap<String, String>()
 
-    /** Pantallas de la app visibles ahora mismo (para abrir la aprobación sin notificación). */
-    @Volatile var visible: Int = 0
+    /**
+     * Lo pone el servicio de conexión: reintenta YA la conexión con los PC que están caídos. Se llama
+     * cuando la app pasa a verse (abrirla) para no esperar al siguiente intento programado.
+     */
+    @Volatile var retryNow: (() -> Unit)? = null
+
+    @Volatile private var visibleCount = 0
+
+    /**
+     * Pantallas de la app visibles ahora mismo (para abrir la aprobación sin notificación). Al pasar
+     * de 0 a más de 0 (la app se abre o vuelve a primer plano) se reintenta la conexión al momento.
+     */
+    var visible: Int
+        get() = visibleCount
+        set(value) {
+            val before = visibleCount
+            visibleCount = value
+            if (before == 0 && value > 0) retryNow?.invoke()
+        }
 
     val pending = ConcurrentHashMap<String, Pending>()
 
