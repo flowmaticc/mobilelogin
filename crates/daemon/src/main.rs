@@ -21,7 +21,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, UnixListener, UnixStream};
@@ -91,8 +91,34 @@ struct State {
     trusted_networks: Mutex<Vec<TrustedNetwork>>,
     /// Retos de acciones pedidas desde los móviles, por identificador (un solo uso).
     actions: Mutex<HashMap<String, ActionChallenge>>,
+    /// Plazos monótonos de solicitudes y acciones (hoja del orden de bloqueo: se toma el último).
+    deadlines: Mutex<Deadlines>,
     next_conn: AtomicU64,
     my_uid: u32,
+}
+
+/// Plazos de las solicitudes y acciones medidos con el reloj MONÓTONO del equipo. El reloj de
+/// pared (el de `expires_at`, que va firmado) puede saltar: un NTP falso o un cambio de hora a
+/// mano lo llevaría hacia atrás y alargaría la validez de una solicitud ya vencida. Esto solo
+/// acorta: si el plazo monótono venció, la solicitud no vale aunque el reloj de pared diga otra cosa.
+/// Está en memoria; tras reiniciar el servicio quedan solo las comprobaciones con el reloj de pared.
+#[derive(Default)]
+struct Deadlines(HashMap<String, Instant>);
+
+impl Deadlines {
+    fn track(&mut self, id: &str, secs: i64, now: Instant) {
+        // De paso se olvidan los vencidos hace más de un minuto.
+        self.0.retain(|_, d| *d + Duration::from_secs(60) > now);
+        self.0.insert(id.to_string(), now + Duration::from_secs(secs.max(0) as u64));
+    }
+
+    fn expired(&self, id: &str, now: Instant) -> bool {
+        self.0.get(id).is_some_and(|d| now > *d)
+    }
+
+    fn forget(&mut self, id: &str) {
+        self.0.remove(id);
+    }
 }
 
 // Orden de bloqueo para evitar interbloqueos: db → phones → waiters.
@@ -308,7 +334,7 @@ fn handle_decision(
             if state != "pending" {
                 bail!("la solicitud ya no está pendiente (estado: {state}); posible repetición");
             }
-            if now() > ch.expires_at {
+            if now() > ch.expires_at || st.deadlines.lock_ok().expired(request_id, Instant::now()) {
                 db::finish_if_pending(&db, request_id, "expired")?;
                 bail!("la solicitud ha caducado");
             }
@@ -345,6 +371,7 @@ fn handle_decision(
             }
         }
         let outcome = r?;
+        st.deadlines.lock_ok().forget(request_id);
         (outcome, st.waiters.lock_ok().remove(request_id))
     };
     // Los demás móviles del usuario ya no necesitan mostrar el aviso.
@@ -420,13 +447,19 @@ fn notify(st: &State, user: &str, service: &str, timeout_s: u64) -> Result<CtlRe
         expires_at: t + timeout_s,
     };
     db::insert_request(&db, &ch)?;
+    st.deadlines.lock_ok().track(&ch.request_id, timeout_s, Instant::now());
     db::audit(&db, "request_created", Some(user), None, Some(&ch.request_id), &format!("{service} (sin bloqueo)"))?;
     let code = ch.display_code();
     let sent = targets
         .iter()
         .filter(|tx| {
-            tx.send(ToPhone::AuthRequest { challenge: ch.clone(), host_name: st.host_name.clone(), code: code.clone() })
-                .is_ok()
+            tx.send(ToPhone::AuthRequest {
+                challenge: ch.clone(),
+                host_name: st.host_name.clone(),
+                code: code.clone(),
+                expires_in: Some(timeout_s),
+            })
+            .is_ok()
         })
         .count();
     Ok(CtlResponse::Pending { request_id: ch.request_id, code, devices: sent })
@@ -595,7 +628,17 @@ where
     };
     for ch in waiting {
         let code = ch.display_code();
-        let _ = tx.send(ToPhone::AuthRequest { challenge: ch, host_name: st.host_name.clone(), code });
+        // Los segundos que quedan, con el reloj monótono si lo conocemos y, si no, con el de pared.
+        let left = {
+            let d = st.deadlines.lock_ok();
+            if d.expired(&ch.request_id, Instant::now()) {
+                continue;
+            }
+            d.0.get(&ch.request_id)
+                .map(|dl| dl.saturating_duration_since(Instant::now()).as_secs() as i64)
+                .unwrap_or_else(|| (ch.expires_at - now()).max(0))
+        };
+        let _ = tx.send(ToPhone::AuthRequest { challenge: ch, host_name: st.host_name.clone(), code, expires_in: Some(left) });
     }
     st.phones.lock_ok().insert(device_id.clone(), Phone { user, tx, conn });
 
@@ -800,6 +843,7 @@ fn action_request(st: &State, device_id: &str, action: PcAction) -> Result<ToPho
         // Como mucho unas pocas pendientes por móvil: no hace falta más y evita acumularlas.
         ensure!(a.values().filter(|c| c.device_id == device_id).count() < 4, "demasiadas acciones pendientes");
         a.insert(ch.action_id.clone(), ch.clone());
+        st.deadlines.lock_ok().track(&ch.action_id, ACTION_TTL, Instant::now());
     }
     let db = st.db.lock_ok();
     db::audit(&db, "action_requested", Some(&ch.user), Some(device_id), None, action.as_str())?;
@@ -814,6 +858,7 @@ fn action_confirm(st: &State, device_id: &str, action_id: &str, signature: &str)
     let r = (|| -> Result<()> {
         ensure!(ch.device_id == device_id, "la acción es de otro móvil");
         ensure!(now() <= ch.expires_at, "la acción ha caducado");
+        ensure!(!st.deadlines.lock_ok().expired(action_id, Instant::now()), "la acción ha caducado");
         let d = db::get_device(&db, device_id)?.ok_or_else(|| anyhow!("dispositivo desconocido"))?;
         ensure!(!d.revoked, "dispositivo revocado");
         ensure!(d.user == ch.user, "el móvil ya no es de {}", ch.user);
@@ -895,6 +940,7 @@ where
     let targets: Vec<mpsc::UnboundedSender<ToPhone>> = {
         let db = st.db.lock_ok();
         db::insert_request(&db, &ch)?;
+        st.deadlines.lock_ok().track(&ch.request_id, timeout_s as i64, Instant::now());
         db::audit(&db, "request_created", Some(&user), None, Some(&ch.request_id), &ch.service)?;
         let phones = st.phones.lock_ok();
         phones
@@ -925,8 +971,13 @@ where
     let sent = targets
         .iter()
         .filter(|tx| {
-            tx.send(ToPhone::AuthRequest { challenge: ch.clone(), host_name: st.host_name.clone(), code: code.clone() })
-                .is_ok()
+            tx.send(ToPhone::AuthRequest {
+                challenge: ch.clone(),
+                host_name: st.host_name.clone(),
+                code: code.clone(),
+                expires_in: Some(timeout_s as i64),
+            })
+            .is_ok()
         })
         .count();
     send_json(fr, &CtlResponse::Pending { request_id: ch.request_id.clone(), code, devices: sent }).await?;
@@ -1314,6 +1365,7 @@ async fn main() -> Result<()> {
         waiters: Mutex::new(HashMap::new()),
         token_watchers: Mutex::new(Vec::new()),
         actions: Mutex::new(HashMap::new()),
+        deadlines: Mutex::new(Deadlines::default()),
         trusted_networks: Mutex::new(trusted_networks),
         next_conn: AtomicU64::new(1),
         my_uid,
@@ -1437,6 +1489,22 @@ mod tests {
         let r2 = l.try_admit(0, true);
         assert!(r1.is_some() && r2.is_some());
         assert!(l.try_admit(0, true).is_none());
+    }
+
+    #[test]
+    fn los_plazos_monotonos_no_se_alargan_con_el_reloj_de_pared() {
+        let mut d = Deadlines::default();
+        let t0 = Instant::now();
+        d.track("a", 10, t0);
+        assert!(!d.expired("a", t0 + Duration::from_secs(9)));
+        assert!(d.expired("a", t0 + Duration::from_secs(11)), "vence con el reloj monótono");
+        assert!(!d.expired("desconocida", t0 + Duration::from_secs(1000)), "sin plazo registrado no decide");
+        d.forget("a");
+        assert!(!d.expired("a", t0 + Duration::from_secs(11)));
+        // Se limpian los vencidos hace más de un minuto.
+        d.track("b", 5, t0);
+        d.track("c", 5, t0 + Duration::from_secs(120));
+        assert!(!d.0.contains_key("b"));
     }
 
     #[test]

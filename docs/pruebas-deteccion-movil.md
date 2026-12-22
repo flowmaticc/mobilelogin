@@ -58,8 +58,7 @@ y, si es ≤ 0, descarta la petición («Solicitud ignorada: ya había caducado�
 adelantado o atrasado más allá del plazo, **el móvil nunca muestra el aviso** y el usuario solo ve
 que «no pasa nada» hasta que cae a la contraseña.
 
-Con la VM en hora (`date -s`) las tres pruebas funcionaron. Corrección propuesta (sin aplicar, es de
-la app Android): calcular el tiempo que queda con la duración que manda el PC
+Con la VM en hora (`date -s`) las tres pruebas funcionaron. Corrección aplicada el mismo día (ver más abajo; la parte Android la compila la CI, sin probar aún en el móvil). Propuesta original: calcular el tiempo que queda con la duración que manda el PC
 (`expiresAt - createdAt`, ya vienen en el desafío) y el reloj local del móvil, no con la hora
 absoluta del PC; y, si aun así llega una petición descartada, mostrar el motivo («el reloj del PC
 está desfasado») en la actividad del móvil.
@@ -68,3 +67,30 @@ está desfasado») en la actividad del móvil.
 
 Descubrimiento real por mDNS en una wifi con el PC en la misma red; móvil con la pantalla apagada
 (Doze); reinicio del móvil (¿arranca el servicio solo?).
+
+## ¿Debe coincidir la hora del PC y la del móvil? Análisis y cambios (2026-12-22)
+
+**No es un requisito de seguridad, y exigirlo sería peor.** Los plazos de seguridad los fija y comprueba
+solo el PC con su reloj. La aprobación firmada se pasa de pendiente a aprobada una sola vez
+(`decide`, atómico) y la petición lleva un nonce único: no hay anti-repetición basada en el tiempo.
+El móvil acepta el certificado por su huella fijada, sin mirar fechas, y la atestación tampoco usa
+fechas (decisión documentada). Si el acceso exigiera relojes iguales, bastaría desajustar el del PC
+(p. ej. un NTP falso en la red) para dejar sin servicio al móvil.
+
+Lo que sí había eran dos debilidades, ya corregidas:
+
+1. **App Android** (`LinkService`, `Notifications`, `HostActivity`, `Hub`): ya no usa la hora absoluta
+   del PC. El PC envía los segundos que quedan (`expires_in`, campo nuevo y opcional del protocolo);
+   el móvil los cuenta con su reloj monótono desde que llegan y nunca más de 5 min. Sin el campo
+   (PC antiguo), usa la duración del desafío. Un PC con el reloj mal ya no hace que el móvil
+   descarte las peticiones, ni puede dejar una visible más de 5 min. Al firmar una acción pedida
+   desde el móvil se quitó la comprobación de fecha: el PC decide con su reloj.
+2. **Demonio**: los plazos de solicitudes y acciones se miden también con el reloj monótono
+   (`Deadlines`), solo para acortar. Prueba `scripts/prueba-reloj.sh`: una solicitud de 10 s,
+   vencida, se aprobaba tras atrasar el reloj del PC 1 h (demonio anterior) y ahora no
+   (demonio nuevo). Tokens y códigos de emparejamiento siguen con el reloj de pared porque
+   viven en la base de datos.
+3. **App de escritorio**: el Resumen avisa «el reloj de este equipo no está sincronizado»
+   (`timedatectl show -p NTPSynchronized`).
+
+Pendiente: probar la app Android nueva en el móvil cuando la CI saque la APK.

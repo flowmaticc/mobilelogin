@@ -315,7 +315,7 @@ async fn listen(st: &SimState, auto: Auto, capture: Option<&Path>, once: bool, r
     println!("Conectado a «{}». Esperando solicitudes…", st.host_name);
     loop {
         match recv(&mut conn).await? {
-            ToPhone::AuthRequest { challenge, host_name, code } => {
+            ToPhone::AuthRequest { challenge, host_name, code, .. } => {
                 if challenge.host_id != st.host_id {
                     println!("Solicitud ignorada: viene de otro equipo.");
                     continue;

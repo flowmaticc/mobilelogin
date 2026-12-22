@@ -39,7 +39,7 @@ Cada punto indica su origen. Estado: ⬜ por hacer · 🔎 analizado, sin correg
 | --- | --- | --- |
 | 3.1 | ⬜ Detección inmediata del PC por el móvil: primero medir (Pixel 10 y A7) los 9 escenarios wifi/datos; después reintento con espera creciente, búsqueda al conectar a una wifi y última IP + mDNS en paralelo | idea 5 |
 | 3.2 | ✅ Implementada en `gui/mobilelogin-settings` (menú lateral, 7 páginas, tema Ubuntu, logo arriba a la izquierda). Falta probarla instalada, con el servicio y pkexec reales, y el interruptor de acciones desde el móvil (pide servicio). Rediseño de la app de escritorio: maqueta HTML con todos los menús → revisión → implementación (`gui/mobilelogin-settings`) | idea 4 |
-| 3.1b | ⬜ App Android: no depender del reloj absoluto del PC al recibir peticiones (ver `pruebas-deteccion-movil.md`) | pruebas con el Pixel |
+| 3.1b | ✅ App Android sin depender del reloj absoluto del PC, plazos monótonos en el demonio y aviso en el escritorio; falta probar la APK nueva en el móvil (ver `pruebas-deteccion-movil.md`) | pruebas con el Pixel |
 | 3.3 | ⬜ Decidir si «contraseña y móvil» se extiende al inicio de sesión (hoy se excluye para poder recuperar el equipo) | idea 1 |
 
 ## 4. Análisis línea a línea del resto del proyecto

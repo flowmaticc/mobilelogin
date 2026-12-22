@@ -532,6 +532,14 @@ class Window(Adw.ApplicationWindow):
         self.empty_note.append(add)
         g1.add(self.empty_note)
 
+        # Aviso: reloj sin sincronizar (el móvil puede descartar o retrasar las solicitudes)
+        self.clock_note = Gtk.Box(spacing=10, css_classes=["ml-note"], visible=False)
+        self.clock_note.append(icon("alarm", AMBER, 18))
+        self.clock_note.append(Gtk.Label(wrap=True, xalign=0, hexpand=True, use_markup=True, label=(
+            "<b>El reloj de este equipo no está sincronizado.</b> Si va muy desfasado, las solicitudes al móvil "
+            "pueden tardar o no llegar. Activa la fecha y hora automáticas en los ajustes del sistema.")))
+        g1.add(self.clock_note)
+
         # Últimos eventos
         self.recent_group = Adw.PreferencesGroup(title="Actividad reciente")
         more = Gtk.Button(label="Ver toda la actividad", valign=Gtk.Align.CENTER, css_classes=["flat"])
@@ -800,6 +808,11 @@ class Window(Adw.ApplicationWindow):
         run([CTL, "devices", "--json"], self.got_devices)
         run([CTL, "audit", "--json", "--limit", "200"], self.got_audit)
         run([CTL, "networks", "--json"], self.got_networks)
+        run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], self.got_clock)
+
+    def got_clock(self, ok, out, _err):
+        # Solo se avisa si el sistema dice claramente que NO está sincronizado.
+        self.clock_note.set_visible(ok and out.strip() == "no")
 
     # ------------------------------------------------------------ estado
 

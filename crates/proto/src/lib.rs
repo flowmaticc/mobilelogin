@@ -342,7 +342,16 @@ pub enum ToPhone {
     ServerHello { v: u32, host_id: String, host_name: String, nonce: String },
     Paired { device_id: String, user: String },
     LoggedIn { device_id: String, user: String },
-    AuthRequest { challenge: AuthChallenge, host_name: String, code: String },
+    /// `expires_in`: segundos que le quedan a la solicitud según el reloj del PC al enviarla. El
+    /// móvil cuenta ese plazo con SU reloj desde que la recibe (no depende de que ambos relojes
+    /// coincidan). Los móviles antiguos lo ignoran; sin él, el móvil usa la duración del desafío.
+    AuthRequest {
+        challenge: AuthChallenge,
+        host_name: String,
+        code: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_in: Option<i64>,
+    },
     DecisionResult { request_id: String, accepted: bool, reason: String },
     /// Respuesta al latido del móvil.
     Pong,
