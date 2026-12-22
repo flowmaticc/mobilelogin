@@ -15,14 +15,14 @@ Cada punto indica su origen. Estado: ⬜ por hacer · 🔎 analizado, sin correg
 
 | # | Tarea | Gravedad | Origen |
 | --- | --- | --- | --- |
-| 1.1 | 🔎 D2: comprobar el código de emparejamiento antes de la atestación y `curl`; subprocesos a `spawn_blocking` | Media | `analisis/daemon.md` |
-| 1.2 | 🔎 D3: carrera entre vencimiento de espera y token emitido | Baja | ídem |
-| 1.3 | 🔎 D4: exigir `userAuthType == FINGERPRINT` y `ORIGIN == GENERADA` en la atestación | Baja | ídem |
-| 1.4 | 🔎 G5–G7: `strict gdm` devuelve error, coincidencia exacta de líneas, borrar `.orig` al restaurar | Baja | `analisis/mobilelogin-gdm.md` |
-| 1.5 | 🔎 F4–F6: cabecera del módulo PAM, `explicit_bzero`, comparar rangos ASCII | Baja | `analisis/pam_mobilelogin.md` |
-| 1.6 | 🔎 D6, D7: no ocultar errores de `ALTER TABLE`; limitar capacidades del servicio | Baja | `analisis/daemon.md` |
-| 1.7 | ⬜ D5, D8: documentar (redes de confianza no frenan a quien clona la MAC; la clave TLS está en la base) | Info | ídem |
-| 1.8 | ⬜ Issue 17: «Archivos del programa» en `.rpm` (`rpm -V`, contar archivos borrados) | Media | GitHub |
+| 1.1 | ✅ D2: comprobar el código de emparejamiento antes de la atestación y `curl`; subprocesos a `spawn_blocking` | Media | `analisis/daemon.md` |
+| 1.2 | ✅ D3: carrera entre vencimiento de espera y token emitido | Baja | ídem |
+| 1.3 | ✅ D4: exigir `userAuthType == FINGERPRINT` y `ORIGIN == GENERADA` en la atestación | Baja | ídem |
+| 1.4 | ✅ G5–G7: `strict gdm` devuelve error, coincidencia exacta de líneas, borrar `.orig` al restaurar | Baja | `analisis/mobilelogin-gdm.md` |
+| 1.5 | ✅ F4–F6: cabecera del módulo PAM, `explicit_bzero`, comparar rangos ASCII | Baja | `analisis/pam_mobilelogin.md` |
+| 1.6 | ✅ D6, D7: no ocultar errores de `ALTER TABLE`; limitar capacidades del servicio | Baja | `analisis/daemon.md` |
+| 1.7 | ✅ D5, D8: documentar (redes de confianza no frenan a quien clona la MAC; la clave TLS está en la base) | Info | ídem |
+| 1.8 | ✅ Issue 17: «Archivos del programa» en `.rpm` (`rpm -V`, contar archivos borrados) | Media | GitHub |
 
 ## 2. Demostrar lo que falta (pruebas)
 

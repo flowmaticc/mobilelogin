@@ -13,6 +13,10 @@ RuntimeDirectory=mobilelogin
 RuntimeDirectoryMode=0755
 UMask=0077
 NoNewPrivileges=yes
+# Sin capacidades: ni abre puertos bajos ni salta permisos de ficheros; las órdenes que lanza
+# (loginctl, systemctl) se autorizan por uid. Probado: ver docs/analisis/daemon.md (D7).
+CapabilityBoundingSet=
+AmbientCapabilities=
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

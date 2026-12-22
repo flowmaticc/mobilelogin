@@ -87,6 +87,21 @@ def run(argv, done):
     proc.communicate_utf8_async(None, None, finished)
 
 
+def changed_files(out):
+    """Archivos modificados o borrados según `dpkg --verify` o `rpm -V` (mismo formato: unos
+    indicadores, un tipo opcional y la ruta). Cuenta como cambio una suma de contenido distinta
+    (la «5» en tercera posición) y los archivos que faltan («missing»)."""
+    changed = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        flags = parts[0]
+        if flags == "missing" or (len(flags) >= 3 and flags[2] == "5"):
+            changed.append(parts[-1])
+    return changed
+
+
 # Sitios donde interviene el móvil (ver mobilelogin-gdm). El último campo dice si admite
 # «contraseña y móvil» (la pantalla de inicio no: queda para recuperar el equipo).
 SITES = [
@@ -331,11 +346,11 @@ class Window(Adw.ApplicationWindow):
         self.toasts.add_toast(Adw.Toast(title=text, timeout=4))
 
     def check_integrity(self):
-        """dpkg --verify compara cada archivo instalado con la suma del paquete. Detecta cambios
-        accidentales o de programas; un administrador (root) podría ocultarlos, como con
-        cualquier programa del sistema."""
+        """`dpkg --verify` (.deb) o `rpm -V` (.rpm) comparan cada archivo instalado con la suma del
+        paquete. Detecta cambios accidentales o de programas; un administrador (root) podría
+        ocultarlos, como con cualquier programa del sistema."""
         def done(ok, out, _err):
-            changed = [line.split()[-1] for line in out.splitlines() if line.strip() and "5" in line.split()[0]]
+            changed = changed_files(out)
             if ok and not changed:
                 self.integrity_row.set_subtitle("Intactos: coinciden con el paquete instalado")
             elif changed:
@@ -343,7 +358,13 @@ class Window(Adw.ApplicationWindow):
                                                 ". Reinstala MobileLogin.")
             else:
                 self.integrity_row.set_subtitle("No se pudo comprobar")
-        run(["dpkg", "--verify", "mobilelogin"], done)
+        def choose(is_rpm, _out, _err):
+            # rpm -V sale con código distinto de 0 si hay diferencias: el aviso sale de la lista.
+            run(["rpm", "-V", "mobilelogin"] if is_rpm else ["dpkg", "--verify", "mobilelogin"], done)
+        if GLib.find_program_in_path("rpm"):
+            run(["rpm", "-q", "mobilelogin"], choose)  # ¿se instaló con rpm? (Fedora, RHEL, openSUSE)
+        else:
+            choose(False, "", "")
 
     @staticmethod
     def network_name():
