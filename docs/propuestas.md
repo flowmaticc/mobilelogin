@@ -480,10 +480,17 @@ https://claude.ai/artifact/BCH5ZKS6y1F1zBAGPoa81Z (pulsar **Play**).
 4. Actualizaciones (apartado 8), U5 y rediseño.
 5. Root protegido, fases 2 y 3, y Bluetooth.
 
-**Ramas (revisadas el 2026-12-22):** solo `docs/novedades-por-version` tiene trabajo sin pasar a
-`main` (PR #24: `CHANGELOG.md`, `scripts/notas-version.sh` y cómo probar cada distribución). Las
-demás ya están incluidas en `main` y se pueden borrar. La hoja de ruta general está en
-[hoja-de-ruta.md](hoja-de-ruta.md).
+**Ramas (2026-12-22):** la PR #24 ya está fusionada y todo el trabajo está en `main`. Falta borrar
+las ramas antiguas (desde la sesión da 403). Desde el PC, en el repositorio; `--merged` hace que
+solo liste las ya incluidas en `main`:
+
+```bash
+git checkout main && git pull && git fetch --prune
+git branch -r --merged origin/main --format='%(refname:lstrip=3)' | grep -vxE 'main|HEAD' |
+  xargs -r git push origin --delete
+```
+
+La hoja de ruta general está en [hoja-de-ruta.md](hoja-de-ruta.md).
 
 **Limpieza cuando esté todo hecho:**
 
