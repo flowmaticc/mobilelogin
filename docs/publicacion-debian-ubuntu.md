@@ -83,7 +83,7 @@ Para repetirlo: `packaging/build-deb.sh && lintian -i --pedantic target/mobilelo
 
 ## Inventario del análisis línea a línea
 
-Estado: ⬜ pendiente · ✅ justificada.
+Estado: ⬜ pendiente · 🔎 analizada con fallos por corregir · ✅ justificada.
 
 | Estado | Fichero | Líneas |
 | --- | --- | ---: |
@@ -94,7 +94,7 @@ Estado: ⬜ pendiente · ✅ justificada.
 | ⬜ | `crates/phone-sim/src/main.rs` | 451 |
 | ⬜ | `crates/daemon/src/db.rs` | 410 |
 | ⬜ | `android/app/src/main/kotlin/org/mobilelogin/app/MainActivity.kt` | 385 |
-| ⬜ | `pam/pam_mobilelogin.c` | 384 |
+| 🔎 | [`pam/pam_mobilelogin.c`](analisis/pam_mobilelogin.md) | 384 |
 | ⬜ | `android/app/src/main/kotlin/org/mobilelogin/app/LinkService.kt` | 349 |
 | ⬜ | `android/app/src/main/kotlin/org/mobilelogin/app/HostActivity.kt` | 308 |
 | ⬜ | `crates/ctl/src/main.rs` | 296 |
