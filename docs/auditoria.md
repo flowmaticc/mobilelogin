@@ -77,6 +77,10 @@ Revisado sin cambios: el secreto del QR tiene 256 bits, se guarda como hash, es 
 
 Probado en máquinas virtuales: Debian 13 servidor, Fedora 45 servidor con SELinux en modo enforcing y firewalld, y openSUSE Tumbleweed con SELinux. En todas: SSH real con contraseña en los tres modos, instalar, desinstalar y restauración exacta de los ficheros PAM.
 
+## Auditoría adversarial
+
+Matriz de 75 pruebas en [red-team.md](red-team.md): 40 automatizadas (`scripts/red-team.sh`, `prueba-fase1.sh`, `prueba-firma.sh` y tests), 20 comprobadas a mano en VM o con móvil real, 15 por diseño o revisión del código, y 6 con una parte dinámica aún pendiente. `red-team.sh` ataca el servicio instalado como un usuario local sin privilegios (órdenes de root, datos ajenos, agotamiento del socket, mensajes malformados, servicio falso en la ruta del sistema) y prueba tokens y solicitudes simultáneas; todo correcto.
+
 ## Revisado sin hallazgos
 
 - **Autorización:** cada aprobación es una firma ECDSA P-256 de un desafío de un solo uso, ligado al equipo, al usuario, al servicio y a la hora, con una clave que exige biometría en cada uso. El PC reconstruye el mensaje firmado desde su base de datos, la transición `pending → approved → consumed` es atómica y una firma repetida, caducada o de otra solicitud se rechaza (pruebas 3 y 7 de `prueba-fase1.sh`).
