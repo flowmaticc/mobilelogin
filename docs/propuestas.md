@@ -480,6 +480,11 @@ https://claude.ai/artifact/BCH5ZKS6y1F1zBAGPoa81Z (pulsar **Play**).
 4. Actualizaciones (apartado 8), U5 y rediseño.
 5. Root protegido, fases 2 y 3, y Bluetooth.
 
+**Ramas (revisadas el 2026-12-22):** solo `docs/novedades-por-version` tiene trabajo sin pasar a
+`main` (PR #24: `CHANGELOG.md`, `scripts/notas-version.sh` y cómo probar cada distribución). Las
+demás ya están incluidas en `main` y se pueden borrar. La hoja de ruta general está en
+[hoja-de-ruta.md](hoja-de-ruta.md).
+
 **Limpieza cuando esté todo hecho:**
 
 - Quitar de este documento lo ya implementado.
