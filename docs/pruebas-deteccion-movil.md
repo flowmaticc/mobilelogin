@@ -39,7 +39,32 @@ Tiempo = hasta que el servicio ve al móvil «conectado» (sondeo cada 0,2 s).
    la pantalla se enciende o se desbloquea.
 5. Que el PC se anuncie por mDNS al reanudar de suspensión y al cambiar de red.
 
+## Aprobaciones con el móvil real (huella)
+
+Petición `mobilelogin-ctl test` desde la VM, respondida en el Pixel:
+
+| Prueba | Resultado |
+| --- | --- |
+| Aprobar con la huella | `Approved: aprobada con la huella en el móvil` |
+| Rechazar en el móvil | `Denied: rechazada en el móvil` |
+| Sin respuesta (10 s) | `Expired: nadie respondió a tiempo` |
+| Del envío al aviso en el móvil (5 repeticiones) | 0,6–1,4 s |
+
+## Hallazgo: un reloj del PC desfasado hace que el móvil ignore las peticiones
+
+La primera vez no llegó ninguna petición al móvil. Causa: el reloj de la VM iba **19 h por detrás**
+del móvil (sin sincronizar). En `LinkService.onRequest`, la app calcula `left = expiresAt - ahora_del_móvil`
+y, si es ≤ 0, descarta la petición («Solicitud ignorada: ya había caducado»). Con el reloj del PC
+adelantado o atrasado más allá del plazo, **el móvil nunca muestra el aviso** y el usuario solo ve
+que «no pasa nada» hasta que cae a la contraseña.
+
+Con la VM en hora (`date -s`) las tres pruebas funcionaron. Corrección propuesta (sin aplicar, es de
+la app Android): calcular el tiempo que queda con la duración que manda el PC
+(`expiresAt - createdAt`, ya vienen en el desafío) y el reloj local del móvil, no con la hora
+absoluta del PC; y, si aun así llega una petición descartada, mostrar el motivo («el reloj del PC
+está desfasado») en la actividad del móvil.
+
 ## Sin medir todavía
 
 Descubrimiento real por mDNS en una wifi con el PC en la misma red; móvil con la pantalla apagada
-(Doze); reinicio del móvil (¿arranca el servicio solo?); aprobación de accesos con huella.
+(Doze); reinicio del móvil (¿arranca el servicio solo?).
