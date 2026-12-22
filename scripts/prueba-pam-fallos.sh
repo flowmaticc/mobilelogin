@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pruebas de regresión de F1–F3 de pam_mobilelogin.c (docs/analisis/pam_mobilelogin.md).
 # SOLO en una VM o contenedor desechable, como root: crea /etc/pam.d/mlt.
-# Necesita gcc libpam0g-dev pamtester python3.
+# Necesita gcc libpam0g-dev pamtester strace python3.
 set -u
 [[ $EUID -eq 0 ]] || { echo "ejecútalo como root, en una VM"; exit 2; }
 cd "$(dirname "$0")/.."
@@ -29,7 +29,8 @@ chk(){ if [[ "$2" == "$3" ]]; then echo "OK   $1"; else echo "FALLA $1 (salida $
 svc "socket=$d/hang.sock timeout=5"; timeout 20 pamtester mlt root authenticate >/dev/null 2>&1; rc=$?
 [[ $rc -ne 124 ]] && rc=ok || rc=124; chk "F1 connect sin plazo" ok $rc
 # F2: servicio que cierra al instante → sin SIGPIPE (141)
-svc "socket=$d/close.sock"; pamtester mlt root authenticate >/dev/null 2>&1; rc=$?
+# strace retrasa connect 0,5 s para que el cierre ocurra siempre antes del envío
+svc "socket=$d/close.sock"; strace -f -o /dev/null -e trace=connect --inject=connect:delay_exit=500000 pamtester mlt root authenticate >/dev/null 2>&1; rc=$?
 [[ $rc -ne 141 ]] && rc=ok || rc=141; chk "F2 sin SIGPIPE" ok $rc
 # F3: modo mal escrito → no autentica
 svc "socket=$d/approve.sock mode=tokn"; pamtester mlt root authenticate >/dev/null 2>&1; rc=$?
