@@ -17,7 +17,9 @@ Fecha: 2026-12-22. `main.rs` 1388 líneas, `attest.rs` 906, `db.rs` 410. El serv
 | D7 | Baja | `mobilelogind.service` | Corre como root sin `CapabilityBoundingSet`; necesita muy pocas capacidades (llama a `loginctl` y `systemctl`) | Lectura |
 | D8 | Info | `db.rs` 458–460 | La clave privada TLS se guarda en claro en SQLite (0600, `UMask=0077`). Una copia de seguridad de la base la filtra | Lectura |
 
-**Correcciones propuestas (sin aplicar):** D1, limitar por origen y por minuto el registro de
+**D1 corregido el 2026-12-22:** los fallos sin autenticar (`login_failed`, `pair_failed`) se anotan como mucho 20 por minuto y el resto se resume en una fila `failed_attempts_omitted`. Prueba: 22 pruebas unitarias; la misma inundación (3 417 intentos en 10 s) deja 20 filas en vez de 3 417. Pendientes: D2–D8.
+
+**Correcciones propuestas:** D1, limitar por origen y por minuto el registro de
 fallos no autenticados, contar en vez de insertar, y recortar la auditoría en cada inserción;
 D2, comprobar primero el código de emparejamiento (consulta sin consumirlo) y mover los
 subprocesos a `spawn_blocking`; D3, que `authenticate` marque la solicitud como «con espera»

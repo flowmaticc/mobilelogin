@@ -17,7 +17,9 @@ al usuario sin `sudo` o sin SSH. ✅ justificada · ⚠️ con reparo · ❌ hay
 | G7 | Baja | 84, 113 | Tras `off`, quedan `*.orig-mobilelogin` en `/etc/pam.d` aunque el fichero ya es idéntico al original | Sí: 4 ficheros sobrantes |
 | G8 | Baja | 44 | `mktemp` sin `trap`: si `install` falla, queda en `/tmp` una copia de la pila PAM | Lectura |
 
-**Correcciones propuestas (sin aplicar):** G1/G2/G4/G8, generar a un fichero temporal en el
+**G1, G2, G3 (parcial), G4 y G8 corregidos el 2026-12-22**, con `scripts/prueba-gdm-pam.sh` (fallan con el guion antiguo, pasan con el nuevo). `write` ahora escribe un temporal en el mismo directorio, rechaza contenido vacío y hace `rename`; los llamantes capturan la salida de `awk`/`grep` antes de escribir; las restauraciones también pasan por `write`. Pendientes: G5, G6, G7.
+
+**Correcciones propuestas:** G1/G2/G4/G8, generar a un fichero temporal en el
 mismo directorio, comprobar que no está vacío y que `awk`/`grep` terminaron bien, y `mv` (rename
 atómico) sobre `readlink -f` del destino, con `trap`; G3, comprobar cada paso con `|| return 1`;
 G5, devolver error; G6, comparar con una marca exacta de línea; G7, borrar la copia al restaurar.

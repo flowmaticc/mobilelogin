@@ -18,7 +18,7 @@ Rama `claude/laughing-lovelace-axezx5`, subida. Sin PR. **No se ha cambiado cód
 ## Pendiente
 
 - ~~Corregir F1, F2 y F3~~ hecho, con prueba. Decidir si se corrigen F4–F6 y G1–G8 (`docs/analisis/mobilelogin-gdm.md`; G1 y G2 son lo urgente).
-- Análisis de `crates/daemon` hecho: `docs/analisis/daemon.md` (D1 reproducido: la auditoría se puede inundar). Decidir qué se corrige.
+- Análisis de `crates/daemon` hecho: `docs/analisis/daemon.md` (D1 reproducido: la auditoría se puede inundar). D1 corregido. Pendientes: F4–F6, G5–G7, D2–D8.
 - Seguir el análisis por lo que corre con privilegios: `packaging/mobilelogin-gdm`,
   `packaging/lib/*` y `crates/daemon`.
 - Probar en GDM, bloqueo, `sudo`, polkit y `sshd` reales (no se ha hecho).

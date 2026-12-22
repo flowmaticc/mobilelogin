@@ -525,7 +525,7 @@ where
                 Ok((device_id, user)) => ToPhone::Paired { device_id, user },
                 Err(e) => {
                     let db = st.db.lock_ok();
-                    db::audit(&db, "pair_failed", None, None, None, &format!("{peer}: {e:#}"))?;
+                    audit_unauth(&db, "pair_failed", None, &format!("{peer}: {e:#}"))?;
                     ToPhone::Error { message: format!("{e:#}") }
                 }
             };
@@ -554,7 +554,7 @@ where
             Err(e) => {
                 {
                     let db = st.db.lock_ok();
-                    db::audit(&db, "login_failed", None, Some(&device_id), None, &format!("{peer}: {e:#}"))?;
+                    audit_unauth(&db, "login_failed", Some(&device_id), &format!("{peer}: {e:#}"))?;
                 }
                 send_json(&mut fr, &ToPhone::Error { message: format!("{e:#}") }).await?;
                 return Ok(());
@@ -1059,6 +1059,50 @@ impl CtlLimits {
     }
 }
 
+/// Fallos de acceso sin autenticar que se anotan en la auditoría por minuto. Cualquier cliente
+/// TLS puede provocarlos; sin tope, una avalancha llenaría el disco y desplazaría de la
+/// auditoría (limitada a 50 000 filas) los registros legítimos.
+const MAX_FAILED_AUDIT_PER_MIN: u32 = 20;
+
+struct FailLimiter {
+    minute: i64,
+    count: u32,
+    dropped: u32,
+}
+
+impl FailLimiter {
+    /// ¿Se anota este fallo? Devuelve también cuántos se omitieron en el minuto anterior
+    /// (para dejar una sola fila de resumen).
+    fn admit(&mut self, t: i64) -> (bool, u32) {
+        let mut previous = 0;
+        if t / 60 != self.minute {
+            previous = self.dropped;
+            *self = FailLimiter { minute: t / 60, count: 0, dropped: 0 };
+        }
+        if self.count < MAX_FAILED_AUDIT_PER_MIN {
+            self.count += 1;
+            (true, previous)
+        } else {
+            self.dropped += 1;
+            (false, previous)
+        }
+    }
+}
+
+static FAILED_AUDIT: Mutex<FailLimiter> = Mutex::new(FailLimiter { minute: 0, count: 0, dropped: 0 });
+
+/// Anota un fallo de un cliente sin autenticar (`login_failed`, `pair_failed`) con límite.
+fn audit_unauth(db: &rusqlite::Connection, event: &str, device_id: Option<&str>, detail: &str) -> Result<()> {
+    let (admitted, previous) = FAILED_AUDIT.lock_ok().admit(now());
+    if previous > 0 {
+        db::audit(db, "failed_attempts_omitted", None, None, None, &format!("{previous} intentos fallidos sin anotar en el minuto anterior"))?;
+    }
+    if admitted {
+        db::audit(db, event, None, device_id, None, detail)?;
+    }
+    Ok(())
+}
+
 /// Registro con límite: como mucho 30 mensajes por minuto, para que una avalancha de
 /// conexiones no llene el disco con el registro.
 fn log_limited(msg: &str) {
@@ -1370,6 +1414,17 @@ mod tests {
         let r2 = l.try_admit(0, true);
         assert!(r1.is_some() && r2.is_some());
         assert!(l.try_admit(0, true).is_none());
+    }
+
+    #[test]
+    fn los_fallos_sin_autenticar_tienen_tope_por_minuto() {
+        let mut l = FailLimiter { minute: 0, count: 0, dropped: 0 };
+        let t = 6000; // minuto 100
+        let admitidos = (0..1000).filter(|_| l.admit(t).0).count();
+        assert_eq!(admitidos, MAX_FAILED_AUDIT_PER_MIN as usize);
+        // Al minuto siguiente se admite de nuevo y se informa de los omitidos una sola vez.
+        assert_eq!(l.admit(t + 60), (true, 1000 - MAX_FAILED_AUDIT_PER_MIN));
+        assert_eq!(l.admit(t + 61), (true, 0));
     }
 
     #[test]
