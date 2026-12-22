@@ -7,6 +7,7 @@ Estado: **fase 1 documentada** (este documento). **No hay cambios en el código.
 3. [Fase 1: endurecimiento](#3-fase-1-endurecimiento)
 4. [Fase 1: diagnóstico de solo lectura](#4-fase-1-diagnóstico-de-solo-lectura)
 5. [Fases siguientes](#5-fases-siguientes)
+6. [Otras vías de conexión](#6-otras-vías-de-conexión)
 
 ## 1. Principio: decide el usuario
 
@@ -216,3 +217,53 @@ Con el TPM, el PC enviaría al móvil una prueba firmada de cómo ha arrancado, 
 si ha cambiado. **Detecta, no impide**; lo que root cambie después del arranque no se ve salvo
 que además se mida con IMA. Las actualizaciones de kernel cambian las medidas y pueden dar falsas
 alarmas. Necesita un prototipo aparte.
+
+## 6. Otras vías de conexión
+
+Sin implementar.
+
+### Cómo va hoy
+
+PC y móvil hablan siempre por **TLS 1.3**; el móvil solo acepta el certificado cuya huella venía
+en el QR (`Link.kt`), y aprobar exige además una firma con huella. Van sin cifrar el anuncio mDNS
+(nombre del equipo, identificador y parte de la huella, que no dan acceso). Quien esté en la red
+puede ver que hay conexión, entre qué direcciones y cuándo, no su contenido. El móvil usa Wi-Fi
+o Ethernet, nunca datos móviles.
+
+### Vías estudiadas
+
+| Vía | Valoración |
+| --- | --- |
+| Wi-Fi o cable en la red local | La actual |
+| **Bluetooth** | **Viable, la siguiente a estudiar.** El mismo TLS y las mismas firmas por encima; no se confía en el cifrado del emparejamiento Bluetooth |
+| VPN propia (WireGuard) para usarlo fuera de casa | Viable sin abrir puertos a Internet; hay que probar cómo elige red la app |
+| Cable USB entre móvil y PC | Posible, con trabajo aparte (compartir red por USB o modo accesorio). Sin depuración USB: con `adb`, nunca |
+| Puerto abierto en el router o servidor intermediario | Descartado: expone el PC o hace depender de un tercero |
+| NFC, Wi-Fi Direct | Descartados: pocos PC tienen NFC y Wi-Fi Direct es complejo sin aportar mucho |
+
+Bluetooth añade superficie de ataque (la pila Bluetooth de los dos equipos) y obliga a dar
+permisos nuevos al móvil (`BLUETOOTH_CONNECT`) y al servicio (`AF_BLUETOOTH`, política SELinux).
+La cercanía no demuestra presencia: la señal se puede retransmitir. Las redes de confianza no
+se aplican a Bluetooth. Por eso, desactivado por defecto.
+
+### Aprobar cada vía
+
+Cada vía se activa por separado y reutiliza las claves del móvil ya vinculado.
+
+| Paso | Dónde | Qué se pide |
+| --- | --- | --- |
+| 1 | PC | Contraseña de administrador, sin recordarla (`auth_admin`) |
+| 2 | Móvil | Huella, que firma un reto «activar Bluetooth en este PC» |
+| 3 | PC | El servicio comprueba la firma y solo entonces escucha por esa vía |
+
+Desactivar una vía pide solo la contraseña en el PC.
+
+Cambios respecto a «clave y huella en los dos»:
+
+- **Huella en el PC:** muchos equipos no tienen lector. Se usa la contraseña en el PC y la huella
+  en el móvil; el lector del PC, si lo hay, puede sustituir o acompañar a la contraseña según la
+  configuración de PAM.
+- **PIN y huella en el móvil:** la huella la impone el hardware. El PIN además solo lo puede
+  comprobar la app, sin la misma garantía. Se puede ofrecer como opción, sabiendo eso.
+
+Como en todo este documento, quien ya es root en el PC puede activar una vía sin aprobación.
