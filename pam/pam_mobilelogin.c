@@ -5,14 +5,25 @@
  * Diseño:
  *  - No tiene red ni criptografía propia: habla con mobilelogind por un socket Unix
  *    de root (/run/mobilelogin/ctl.sock). La firma la verifica el servicio.
- *  - Nunca bloquea el acceso por contraseña: si el servicio no está, no hay móvil o
- *    el tiempo se agota, devuelve PAM_IGNORE o PAM_AUTH_ERR y la pila sigue con
- *    pam_unix. Uso recomendado en /etc/pam.d/gdm-password, antes de common-auth:
+ *  - Por defecto no bloquea el acceso por contraseña: si el servicio no está, no hay
+ *    móvil o el tiempo se agota, devuelve PAM_IGNORE (o PAM_AUTH_ERR si el móvil rechaza)
+ *    y la pila sigue con pam_unix. Para esperar a lo sumo `timeout` segundos al móvil y,
+ *    si no llega, seguir con la contraseña (sudo, polkit, ssh):
  *
- *      auth [success=done default=ignore] pam_mobilelogin.so timeout=25
+ *      auth [success=done default=ignore] pam_mobilelogin.so mode=wait timeout=20
  *
- * Opciones: mode=wait|notify|token, timeout=N (s), socket=RUTA, debug.
- * GDM usa mode=notify en gdm-password (contraseña en paralelo) y mode=token en gdm-ovirtcred.
+ *  - Con `require` es «contraseña Y móvil»: se pone DESPUÉS de la contraseña y, sin la
+ *    aprobación del móvil (rechazo, caducidad, sin móvil o sin servicio), se deniega:
+ *
+ *      auth required pam_mobilelogin.so mode=wait require timeout=30
+ *
+ *  - Un `mode=` desconocido es un error de configuración (PAM_SERVICE_ERR): no se
+ *    interpreta como `wait`. El socket tiene plazo de conexión propio (no se cuelga si
+ *    la cola del servicio está llena) y el envío no genera SIGPIPE.
+ *
+ * Opciones: mode=wait|notify|token, require, timeout=N (s, 5–300), socket=RUTA, debug.
+ * GDM usa mode=notify en gdm-password (contraseña en paralelo) y mode=token en
+ * gdm-ovirtcred. En modo `require` el aviso y el resultado se muestran con pam_info/pam_error.
  */
 
 #define _GNU_SOURCE /* struct ucred */
@@ -20,7 +31,6 @@
 #include <security/pam_ext.h>
 #include <security/pam_modules.h>
 
-#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -54,7 +64,9 @@ static int valid_name(const char *s) {
     if (s == NULL || *s == '\0' || strlen(s) > 32)
         return 0;
     for (; *s; s++)
-        if (!isalnum((unsigned char)*s) && *s != '.' && *s != '_' && *s != '-')
+        /* Rangos ASCII explícitos: isalnum() depende del idioma del proceso anfitrión. */
+        if (!((*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || *s == '.' ||
+              *s == '_' || *s == '-'))
             return 0;
     return 1;
 }
@@ -247,12 +259,12 @@ static int do_token(pam_handle_t *pamh, const struct opts *o) {
     }
     char req[160];
     int n = snprintf(req, sizeof(req), "{\"cmd\":\"redeem\",\"token\":\"%s\"}\n", token);
-    memset(token, 0, strlen(token));
+    explicit_bzero(token, strlen(token)); /* memset podría eliminarlo el compilador */
     free(token);
     if (n < 0 || (size_t)n >= sizeof(req))
         return PAM_AUTH_ERR;
     int fd = ctl_open(pamh, o, req, (size_t)n);
-    memset(req, 0, sizeof(req));
+    explicit_bzero(req, sizeof(req));
     if (fd < 0)
         return PAM_AUTH_ERR;
     struct reader r = {.fd = fd, .len = 0};
