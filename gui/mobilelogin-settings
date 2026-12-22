@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """MobileLogin · configuración del inicio de sesión con el móvil (GTK4 + libadwaita).
 
+Menú lateral con siete páginas (Resumen, Móviles, Dónde se usa, Redes de confianza, Actividad,
+Servicio y actualizaciones, App para Android); diseño en docs/maqueta/escritorio.html.
+
 La aplicación no guarda nada ni habla con la red: todo lo hace a través de
 mobilelogin-ctl y mobilelogin-gdm. Ver y quitar tus propios móviles no necesita
 contraseña; añadir un móvil o activar el inicio de sesión sí (pkexec / polkit).
@@ -37,23 +40,156 @@ PROJECT = project()
 REPO = PROJECT.get("repo", "flowmaticc/mobilelogin")
 APK_URL = f"https://github.com/{REPO}/releases/latest/download/MobileLogin.apk"
 
-# Eventos de la auditoría que interesan al usuario, en lenguaje llano.
+# ---------------------------------------------------------------------------- aspecto Ubuntu
+# Tema único (berenjena y naranja de Ubuntu), igual que la maqueta docs/maqueta/escritorio.html.
+CSS = """
+@define-color window_bg_color #2c001e;
+@define-color window_fg_color #f5f0f3;
+@define-color view_bg_color #2c001e;
+@define-color view_fg_color #f5f0f3;
+@define-color headerbar_bg_color #26001a;
+@define-color headerbar_fg_color #f5f0f3;
+@define-color headerbar_backdrop_color #2c001e;
+@define-color headerbar_border_color #5a3350;
+@define-color sidebar_bg_color #26001a;
+@define-color sidebar_fg_color #f5f0f3;
+@define-color sidebar_backdrop_color #2c001e;
+@define-color sidebar_border_color #5a3350;
+@define-color card_bg_color #3d1b33;
+@define-color card_fg_color #f5f0f3;
+@define-color dialog_bg_color #3d1b33;
+@define-color dialog_fg_color #f5f0f3;
+@define-color popover_bg_color #3d1b33;
+@define-color popover_fg_color #f5f0f3;
+@define-color accent_bg_color #e95420;
+@define-color accent_fg_color #ffffff;
+@define-color accent_color #ff8a5c;
+@define-color success_color #68c39a;
+@define-color warning_color #e5a74d;
+@define-color error_color #ee7a7a;
+
+:root {
+  --window-bg-color: #2c001e; --window-fg-color: #f5f0f3;
+  --view-bg-color: #2c001e; --view-fg-color: #f5f0f3;
+  --headerbar-bg-color: #26001a; --headerbar-fg-color: #f5f0f3;
+  --headerbar-backdrop-color: #2c001e; --headerbar-border-color: #5a3350;
+  --sidebar-bg-color: #26001a; --sidebar-fg-color: #f5f0f3;
+  --sidebar-backdrop-color: #2c001e; --sidebar-border-color: #5a3350;
+  --card-bg-color: #3d1b33; --card-fg-color: #f5f0f3;
+  --dialog-bg-color: #3d1b33; --dialog-fg-color: #f5f0f3;
+  --popover-bg-color: #3d1b33; --popover-fg-color: #f5f0f3;
+  --accent-bg-color: #e95420; --accent-fg-color: #ffffff; --accent-color: #ff8a5c;
+  --success-color: #68c39a; --warning-color: #e5a74d; --error-color: #ee7a7a;
+}
+.ml-logo {
+  min-width: 32px; min-height: 32px; border-radius: 9px; color: #ffffff;
+  background-image: linear-gradient(145deg, #e95420, #b8401a);
+  box-shadow: 0 2px 8px alpha(#e95420, .45);
+}
+.ml-brand { font-weight: 800; }
+.ml-brand-sub { font-size: 0.8em; color: #b8a5b0; }
+.ml-section { font-size: 0.75em; font-weight: 800; letter-spacing: 1px; color: #b8a5b0; padding: 14px 12px 4px 12px; }
+.navigation-sidebar > row { border-radius: 8px; margin: 1px 6px; padding: 2px 4px; }
+.navigation-sidebar > row:selected { background-color: alpha(#e95420, .20); color: #ff8a5c; font-weight: 700; }
+.ml-badge { background-color: #e95420; color: #ffffff; border-radius: 99px; padding: 0 7px; font-size: 0.8em; font-weight: 700; }
+.ml-circle { min-width: 38px; min-height: 38px; border-radius: 10px; background-color: alpha(#e95420, .20); }
+.ml-circle.ok { background-color: alpha(#68c39a, .22); }
+.ml-circle.bad { background-color: alpha(#ee7a7a, .22); }
+.ml-circle.warn { background-color: alpha(#e5a74d, .22); }
+.ml-status { border-radius: 12px; padding: 14px 16px; background-color: alpha(#68c39a, .14); border: 1px solid #5a3350; }
+.ml-status.bad { background-color: alpha(#ee7a7a, .14); }
+.ml-stat { border-radius: 12px; padding: 12px 16px; background-color: #3d1b33; border: 1px solid #5a3350; }
+.ml-stat-value { font-size: 1.9em; font-weight: 800; }
+.ml-chip { border-radius: 99px; padding: 1px 9px; font-size: 0.85em; font-weight: 700; background-color: #4a2640; color: #b8a5b0; }
+.ml-chip.ok { background-color: alpha(#68c39a, .22); color: #68c39a; }
+.ml-chip.warn { background-color: alpha(#e5a74d, .22); color: #e5a74d; }
+.ml-filter { border-radius: 99px; padding: 3px 12px; background-color: #3d1b33; border: 1px solid #5a3350; color: #b8a5b0; font-weight: 600; }
+.ml-filter:checked { background-color: #e95420; border-color: #e95420; color: #ffffff; }
+.ml-note { border-radius: 10px; padding: 12px 14px; background-color: alpha(#e5a74d, .14); border: 1px solid #5a3350; }
+.ml-qr { background-color: #ffffff; border-radius: 10px; padding: 10px; }
+"""
+
+# Iconos de trazo (los de la maqueta). Se pintan como texturas SVG del color que toque.
+ICON_PATHS = {
+    "home": '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
+    "phone": '<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M12 18h.01"/>',
+    "lock": '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+    "wifi": '<path d="M5 12.5a11 11 0 0 1 14 0M1.4 9a16 16 0 0 1 21.2 0M8.5 16a6 6 0 0 1 7 0M12 20h.01"/>',
+    "list": '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+    "server": '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 7h.01M7 17h.01"/>',
+    "android": '<path d="M5 16V10a7 7 0 0 1 14 0v6z"/><path d="M8 3l1.5 2M16 3l-1.5 2M9 10h.01M15 10h.01"/>',
+    "shield": '<path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/>',
+    "check": '<path d="M20 6L9 17l-5-5"/>',
+    "x": '<path d="M18 6L6 18M6 6l12 12"/>',
+    "plus": '<path d="M12 5v14M5 12h14"/>',
+    "minus": '<path d="M5 12h14"/>',
+    "warn": '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
+    "dl": '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+    "power": '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>',
+    "term": '<path d="M4 17l6-6-6-6M12 19h8"/>',
+    "alarm": '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3L2 6M19 3l3 3"/>',
+    "offline": '<path d="M2 2l20 20M8.5 16a6 6 0 0 1 4-1.5M5 12.5a11 11 0 0 1 4-2.3M12 20h.01"/>',
+    "logout": '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+    "reboot": '<path d="M23 4v6h-6"/><path d="M20.5 15A9 9 0 1 1 18.4 5.6L23 10"/>',
+}
+MUTED, ACCENT, WHITE = "#b8a5b0", "#ff8a5c", "#ffffff"
+GREEN, AMBER, RED = "#68c39a", "#e5a74d", "#ee7a7a"
+_icon_cache = {}
+
+
+def icon(name, color=MUTED, size=18):
+    """Icono de trazo como Gtk.Image (textura SVG al doble de resolución, nítida en HiDPI)."""
+    key = (name, color, size)
+    tex = _icon_cache.get(key)
+    if tex is None:
+        s = size * 2
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{s}" height="{s}" viewBox="0 0 24 24" fill="none" '
+               f'stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+               f'{ICON_PATHS[name]}</svg>')
+        tex = Gdk.Texture.new_from_bytes(GLib.Bytes.new(svg.encode()))
+        _icon_cache[key] = tex
+    img = Gtk.Image.new_from_paintable(tex)
+    img.set_pixel_size(size)
+    return img
+
+
+def circle_icon(name, kind=""):
+    """Icono dentro de un cuadrado redondeado de color (como en la maqueta)."""
+    color = {"ok": GREEN, "bad": RED, "warn": AMBER}.get(kind, ACCENT)
+    box = Gtk.Box(halign=Gtk.Align.START, valign=Gtk.Align.CENTER, css_classes=["ml-circle"] + ([kind] if kind else []))
+    img = icon(name, color, 20)
+    img.set_margin_start(9)
+    img.set_margin_end(9)
+    img.set_margin_top(9)
+    img.set_margin_bottom(9)
+    box.append(img)
+    return box
+
+
+def chip(text, kind=""):
+    return Gtk.Label(label=text, valign=Gtk.Align.CENTER, css_classes=["ml-chip"] + ([kind] if kind else []))
+
+
+# Eventos de la auditoría que interesan al usuario, en lenguaje llano:
+# evento → (texto, icono, color, categoría del filtro de la página «Actividad»).
 EVENTS = {
-    "request_consumed": ("Acceso aprobado con el móvil", "emblem-ok-symbolic"),
-    "request_denied": ("Acceso rechazado en el móvil", "action-unavailable-symbolic"),
-    "request_expired": ("Sin respuesta del móvil: se pidió la contraseña", "alarm-symbolic"),
-    "request_no_device": ("Móvil no conectado: se pidió la contraseña", "network-offline-symbolic"),
-    "device_paired": ("Móvil añadido", "list-add-symbolic"),
-    "device_revoked": ("Móvil quitado", "list-remove-symbolic"),
-    "decision_rejected": ("Respuesta rechazada por seguridad", "dialog-warning-symbolic"),
-    "login_failed": ("Conexión rechazada de un móvil no autorizado", "dialog-warning-symbolic"),
-    "pair_failed": ("Vinculación rechazada", "dialog-warning-symbolic"),
-    "action_lock": ("Pantalla bloqueada desde el móvil", "system-lock-screen-symbolic"),
-    "action_logout": ("Sesión cerrada desde el móvil", "system-log-out-symbolic"),
-    "action_reboot": ("Reinicio pedido desde el móvil", "system-reboot-symbolic"),
-    "action_poweroff": ("Apagado pedido desde el móvil", "system-shutdown-symbolic"),
-    "action_unpair": ("Móvil quitado desde el propio móvil", "list-remove-symbolic"),
-    "action_rejected": ("Acción del móvil rechazada por seguridad", "dialog-warning-symbolic"),
+    "request_consumed": ("Acceso aprobado con el móvil", "check", "ok", "acc"),
+    "request_denied": ("Acceso rechazado en el móvil", "x", "bad", "acc"),
+    "request_expired": ("Sin respuesta del móvil: se pidió la contraseña", "alarm", "warn", "acc"),
+    "request_no_device": ("Móvil no conectado: se pidió la contraseña", "offline", "warn", "acc"),
+    "device_paired": ("Móvil añadido", "plus", "ok", "mov"),
+    "device_revoked": ("Móvil quitado", "minus", "", "mov"),
+    "decision_rejected": ("Respuesta rechazada por seguridad", "warn", "bad", "seg"),
+    "login_failed": ("Conexión rechazada de un móvil no autorizado", "warn", "bad", "seg"),
+    "pair_failed": ("Vinculación rechazada", "warn", "bad", "seg"),
+    "failed_attempts_omitted": ("Varios intentos fallidos más, sin detallar", "warn", "bad", "seg"),
+    "action_lock": ("Pantalla bloqueada desde el móvil", "lock", "", "act"),
+    "action_logout": ("Sesión cerrada desde el móvil", "logout", "", "act"),
+    "action_reboot": ("Reinicio pedido desde el móvil", "reboot", "", "act"),
+    "action_poweroff": ("Apagado pedido desde el móvil", "power", "", "act"),
+    "action_unpair": ("Móvil quitado desde el propio móvil", "minus", "", "mov"),
+    "action_rejected": ("Acción del móvil rechazada por seguridad", "warn", "bad", "seg"),
+    "token_issued": ("Token de entrada emitido", "lock", "", "acc"),
 }
 
 
@@ -198,72 +334,226 @@ class PairDialog(Adw.Dialog):
         return True
 
 
-class ApkDialog(Adw.Dialog):
-    """QR para descargar la última versión de la app de Android."""
+# Menú lateral: (clave, icono, título). Las secciones agrupan como en la maqueta.
+MENU = [
+    ("Principal", [("inicio", "home", "Resumen"), ("moviles", "phone", "Móviles"), ("sitios", "lock", "Dónde se usa")]),
+    ("Red", [("redes", "wifi", "Redes de confianza")]),
+    ("Registro", [("actividad", "list", "Actividad")]),
+    ("Sistema", [("sistema", "server", "Servicio y actualizaciones"), ("android", "android", "App para Android")]),
+]
+PAGE_TITLES = {k: t for _, items in MENU for k, _, t in items}
+FILTERS = [("all", "Todo"), ("acc", "Accesos"), ("mov", "Móviles"), ("act", "Acciones desde el móvil"), ("seg", "Seguridad")]
 
-    def __init__(self, svg):
-        super().__init__(title="App para Android", content_width=420)
-        view = Adw.ToolbarView()
-        view.add_top_bar(Adw.HeaderBar())
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                      margin_top=12, margin_bottom=24, margin_start=24, margin_end=24)
-        box.append(Gtk.Label(wrap=True, xalign=0, use_markup=True, label=(
-            "Escanea este código con la <b>cámara</b> de tu Android para descargar "
-            "la última versión de <b>MobileLogin</b>.\n"
-            "Si Android lo pide, permite instalar apps de este origen.")))
-        texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(svg.encode()))
-        qr = Gtk.Picture.new_for_paintable(texture)
-        qr.set_size_request(280, 280)
-        frame = Gtk.Frame(child=qr, halign=Gtk.Align.CENTER)
-        frame.add_css_class("card")
-        box.append(frame)
-        box.append(Gtk.Label(label=APK_URL, wrap=True, selectable=True, css_classes=["dim-label", "caption"]))
-        view.set_content(box)
-        self.set_child(view)
+
+def card_box(spacing=12):
+    return Gtk.Box(spacing=spacing, css_classes=["card"], margin_top=0)
 
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="Inicio de sesión con el móvil",
-                         default_width=600, default_height=760)
+        super().__init__(application=app, title="MobileLogin", default_width=1040, default_height=720)
+        self.set_size_request(340, 420)
         self.devices = []
         self.device_rows = []
         self.activity_rows = []
+        self.recent_rows = []
+        self.audit_entries = []
+        self.filter = "all"
         self.switch_busy = False
+        self.service_active = None
+        self.apk_loaded = False
+        self.nav_rows = {}
 
         self.toasts = Adw.ToastOverlay()
+        self.split = Adw.NavigationSplitView(min_sidebar_width=230, max_sidebar_width=270, sidebar_width_fraction=0.26)
+        self.split.set_sidebar(self.build_sidebar())
+        self.split.set_content(self.build_content())
+        # En ventanas estrechas el menú y la página se alternan.
+        bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 720sp"))
+        bp.add_setter(self.split, "collapsed", True)
+        self.add_breakpoint(bp)
+        self.toasts.set_child(self.split)
+        self.set_content(self.toasts)
+
+        self.select("inicio")
+        self.reload()
+        self.check_integrity()  # una vez al abrir (lee todos los archivos del paquete)
+        GLib.timeout_add_seconds(10, lambda: (self.reload(), True)[1])
+        # Estado de conexión de cada móvil, casi en tiempo real.
+        GLib.timeout_add_seconds(3, lambda: (run([CTL, "devices", "--json"], self.got_devices), True)[1])
+
+    # ------------------------------------------------------------ estructura
+
+    def build_sidebar(self):
+        view = Adw.ToolbarView()
+        header = Adw.HeaderBar(show_title=False)
+        logo = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, css_classes=["ml-logo"])
+        mark = icon("phone", WHITE, 18)
+        mark.set_hexpand(True)
+        logo.append(mark)
+        names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        names.append(Gtk.Label(label="MobileLogin", xalign=0, css_classes=["ml-brand"]))
+        names.append(Gtk.Label(label="Inicio de sesión con el móvil", xalign=0, css_classes=["ml-brand-sub"]))
+        brand = Gtk.Box(spacing=10, margin_start=4)
+        brand.append(logo)
+        brand.append(names)
+        header.pack_start(brand)  # arriba a la izquierda
+        view.add_top_bar(header)
+
+        self.nav = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, css_classes=["navigation-sidebar"])
+        self.nav.set_header_func(self.nav_header)
+        for section, items in MENU:
+            for key, ico, title in items:
+                row = Gtk.ListBoxRow()
+                row.key, row.section, row.ico = key, section, ico
+                box = Gtk.Box(spacing=10, margin_top=6, margin_bottom=6, margin_start=8, margin_end=8)
+                row.icon_box = Gtk.Box()
+                row.icon_box.append(icon(ico, MUTED))
+                box.append(row.icon_box)
+                box.append(Gtk.Label(label=title, xalign=0, hexpand=True, ellipsize=3))
+                if key == "moviles":
+                    self.nav_badge = Gtk.Label(css_classes=["ml-badge"], valign=Gtk.Align.CENTER, visible=False)
+                    box.append(self.nav_badge)
+                row.set_child(box)
+                self.nav.append(row)
+                self.nav_rows[key] = row
+        self.nav.connect("row-selected", self.on_nav)
+        scroll = Gtk.ScrolledWindow(child=self.nav, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        foot = Gtk.Label(xalign=0, margin_start=16, margin_bottom=12, margin_top=8, css_classes=["ml-brand-sub"])
+        self.foot = foot
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        side.append(scroll)
+        side.append(foot)
+        view.set_content(side)
+        return Adw.NavigationPage.new(view, "MobileLogin")
+
+    @staticmethod
+    def nav_header(row, before):
+        if before is None or before.section != row.section:
+            row.set_header(Gtk.Label(label=row.section.upper(), xalign=0, css_classes=["ml-section"]))
+        else:
+            row.set_header(None)
+
+    def build_content(self):
         view = Adw.ToolbarView()
         header = Adw.HeaderBar()
+        self.page_title = Adw.WindowTitle(title="Resumen", subtitle="")
+        header.set_title_widget(self.page_title)
         refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Actualizar")
-        refresh.connect("clicked", lambda *_: self.reload())
+        refresh.connect("clicked", lambda *_: (self.reload(), self.check_integrity()))
         header.pack_end(refresh)
         view.add_top_bar(header)
 
-        page = Adw.PreferencesPage()
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.stack.add_named(self.page_inicio(), "inicio")
+        self.stack.add_named(self.page_moviles(), "moviles")
+        self.stack.add_named(self.page_sitios(), "sitios")
+        self.stack.add_named(self.page_redes(), "redes")
+        self.stack.add_named(self.page_actividad(), "actividad")
+        self.stack.add_named(self.page_sistema(), "sistema")
+        self.stack.add_named(self.page_android(), "android")
+        view.set_content(self.stack)
+        self.content_page = Adw.NavigationPage.new(view, "Resumen")
+        return self.content_page
 
-        # --- Estado
-        status = Adw.PreferencesGroup(
-            title="Estado",
-            description="Tu contraseña sigue funcionando siempre: si el móvil no responde, se te pedirá como siempre.")
-        self.service_row = Adw.ActionRow(title="Servicio", subtitle="Comprobando…")
-        self.service_icon = Gtk.Image(icon_name="content-loading-symbolic")
-        self.service_row.add_prefix(self.service_icon)
-        self.service_btn = Gtk.Button(label="Arrancar", valign=Gtk.Align.CENTER, visible=False)
-        self.service_btn.connect("clicked", self.on_restart)
-        self.service_row.add_suffix(self.service_btn)
-        status.add(self.service_row)
-        page.add(status)
+    def select(self, key):
+        self.nav.select_row(self.nav_rows[key])
 
-        # --- Dónde usar el móvil
+    def on_nav(self, _box, row):
+        if row is None:
+            return
+        for r in self.nav_rows.values():  # el icono de la página activa va en naranja
+            sel = r is row
+            old = r.icon_box.get_first_child()
+            r.icon_box.remove(old)
+            r.icon_box.append(icon(r.ico, ACCENT if sel else MUTED))
+        self.stack.set_visible_child_name(row.key)
+        title = PAGE_TITLES[row.key]
+        self.page_title.set_title(title)
+        self.content_page.set_title(title)
+        self.split.set_show_content(True)
+        if row.key == "android":
+            self.load_apk()
+
+    def toast(self, text):
+        self.toasts.add_toast(Adw.Toast(title=text, timeout=4))
+
+    @staticmethod
+    def page(*groups):
+        p = Adw.PreferencesPage()
+        for g in groups:
+            p.add(g)
+        return p
+
+    # ------------------------------------------------------------ páginas
+
+    def page_inicio(self):
+        # Estado general
+        self.status_box = Gtk.Box(spacing=12, css_classes=["ml-status"])
+        self.status_icon_box = Gtk.Box()
+        self.status_box.append(self.status_icon_box)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
+        self.status_title = Gtk.Label(xalign=0, css_classes=["heading"])
+        self.status_text = Gtk.Label(xalign=0, wrap=True, css_classes=["dim-label"])
+        text.append(self.status_title)
+        text.append(self.status_text)
+        self.status_box.append(text)
+        self.status_btn = Gtk.Button(label="Iniciar", valign=Gtk.Align.CENTER, css_classes=["suggested-action"], visible=False)
+        self.status_btn.connect("clicked", self.on_restart)
+        self.status_box.append(self.status_btn)
+        g0 = Adw.PreferencesGroup()
+        g0.add(self.status_box)
+
+        # Tres cifras
+        stats = Gtk.Box(spacing=10, homogeneous=True)
+        self.stat_phones = self.stat_card("Móviles conectados", stats)
+        self.stat_sites = self.stat_card("Sitios con el móvil", stats)
+        self.stat_net = self.stat_card("Red actual", stats)
+        g1 = Adw.PreferencesGroup()
+        g1.add(stats)
+
+        # Aviso si no hay móviles
+        self.empty_note = Gtk.Box(spacing=10, css_classes=["ml-note"], visible=False)
+        self.empty_note.append(icon("phone", AMBER, 18))
+        self.empty_note.append(Gtk.Label(label="Todavía no hay ningún móvil. Añade uno para poder aprobar accesos con la huella.",
+                                         wrap=True, xalign=0, hexpand=True))
+        add = Gtk.Button(label="Añadir móvil", valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
+        add.connect("clicked", self.on_add)
+        self.empty_note.append(add)
+        g1.add(self.empty_note)
+
+        # Últimos eventos
+        self.recent_group = Adw.PreferencesGroup(title="Actividad reciente")
+        more = Gtk.Button(label="Ver toda la actividad", valign=Gtk.Align.CENTER, css_classes=["flat"])
+        more.connect("clicked", lambda *_: self.select("actividad"))
+        self.recent_group.set_header_suffix(more)
+        return self.page(g0, g1, self.recent_group)
+
+    def stat_card(self, title, parent):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["ml-stat"])
+        box.append(Gtk.Label(label=title, xalign=0, css_classes=["dim-label", "caption"]))
+        value = Gtk.Label(xalign=0, css_classes=["ml-stat-value"], label="—")
+        box.append(value)
+        parent.append(box)
+        return value
+
+    def page_moviles(self):
+        self.devices_group = Adw.PreferencesGroup(
+            title="Tus móviles", description=f"Móviles que pueden aprobar el acceso de «{USER}»")
+        add = Gtk.Button(label="Añadir móvil", valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
+        add.connect("clicked", self.on_add)
+        self.devices_group.set_header_suffix(add)
+        self.empty_row = Adw.ActionRow(title="Todavía no hay ningún móvil", subtitle="Pulsa «Añadir móvil» para empezar")
+        return self.page(self.devices_group)
+
+    def page_sitios(self):
         sites = Adw.PreferencesGroup(
             title="Dónde usar el móvil",
-            description="Elige en qué momentos puede aprobar el móvil en lugar de escribir la contraseña.")
-        self.switch_busy = False
+            description="Elige en qué sitios puede aprobar el móvil en lugar de escribir la contraseña.")
         self.site_switches = {}
         for site, title, subtitle, strict in SITES:
             if strict:
-                row = Adw.ComboRow(title=title, subtitle=subtitle,
-                                   model=Gtk.StringList.new([label for _, label in MODES]))
+                row = Adw.ComboRow(title=title, subtitle=subtitle, model=Gtk.StringList.new([label for _, label in MODES]))
                 row.connect("notify::selected", self.on_mode, site)
             else:
                 row = Adw.SwitchRow(title=title, subtitle=subtitle)
@@ -271,79 +561,141 @@ class Window(Adw.ApplicationWindow):
             row.set_visible(False)  # se muestra si el sitio existe en este sistema
             sites.add(row)
             self.site_switches[site] = row
-        page.add(sites)
+        note = Gtk.Box(spacing=10, css_classes=["ml-note"])
+        note.append(icon("shield", AMBER, 18))
+        note.append(Gtk.Label(wrap=True, xalign=0, hexpand=True, use_markup=True, label=(
+            "<b>Siempre podrás recuperar el equipo.</b> La pantalla de inicio y la consola de texto nunca exigen "
+            "el móvil. Si pierdes el móvil mientras usas «Contraseña y móvil» en sudo, SSH o las ventanas de "
+            "administrador, entra desde la consola y elige «Solo contraseña».")))
+        sites.add(note)
+        modes = Adw.PreferencesGroup(title="Qué significa cada modo")
+        for title, sub in (
+                ("Solo contraseña", "MobileLogin no interviene."),
+                ("Móvil o contraseña", "Se espera unos segundos la aprobación con huella; si no llega, se pide la contraseña."),
+                ("Contraseña y móvil", "Después de la contraseña hace falta aprobar en el móvil; sin móvil o sin red, "
+                                       "no se entra por ese sitio.")):
+            modes.add(Adw.ActionRow(title=title, subtitle=sub))
+        return self.page(sites, modes)
 
-        # --- Redes de confianza
+    def page_redes(self):
         self.net_group = Adw.PreferencesGroup(
-            title="Redes de confianza",
+            title="El PC atiende al móvil solo en estas redes",
             description=("Si añades alguna, el PC solo atenderá al móvil cuando esté en una de ellas "
                          "(por ejemplo, la Wi-Fi de casa) y no en otras redes, como la de una cafetería. "
                          "Sin ninguna, lo atiende en cualquier red local."))
         self.net_current = Adw.ActionRow(title="Red actual", subtitle="Comprobando…")
-        self.net_current.add_prefix(Gtk.Image(icon_name="network-wireless-symbolic"))
+        self.net_current.add_prefix(circle_icon("wifi", "ok"))
         self.net_trust_btn = Gtk.Button(label="Confiar en esta red", valign=Gtk.Align.CENTER)
         self.net_trust_btn.connect("clicked", self.on_trust_network)
         self.net_current.add_suffix(self.net_trust_btn)
         self.net_group.add(self.net_current)
         self.net_rows = []
-        page.add(self.net_group)
+        warn = Adw.PreferencesGroup()
+        note = Gtk.Box(spacing=10, css_classes=["ml-note"])
+        note.append(icon("shield", AMBER, 18))
+        note.append(Gtk.Label(wrap=True, xalign=0, hexpand=True, use_markup=True, label=(
+            "La red se reconoce por la dirección del router. Reduce la exposición en redes ajenas, pero "
+            "<b>no frena a quien ya esté en tu red ni a quien copie esa dirección</b>. "
+            "La aprobación sigue exigiendo tu huella.")))
+        warn.add(note)
+        return self.page(self.net_group, warn)
 
-        # --- Versión y actualizaciones
+    def page_actividad(self):
+        filters = Gtk.Box(spacing=6, margin_bottom=4)
+        first = None
+        for key, label in FILTERS:
+            b = Gtk.ToggleButton(label=label, css_classes=["ml-filter"])
+            if first is None:
+                first = b
+                b.set_active(True)
+            else:
+                b.set_group(first)
+            b.connect("toggled", self.on_filter, key)
+            filters.append(b)
+        fg = Adw.PreferencesGroup()
+        fl = Gtk.ScrolledWindow(child=filters, vscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True)
+        fg.add(fl)
+        self.activity_group = Adw.PreferencesGroup(
+            description="Los intentos fallidos de móviles desconocidos se resumen en una sola línea por minuto.")
+        return self.page(fg, self.activity_group)
+
+    def page_sistema(self):
+        status = Adw.PreferencesGroup(
+            title="Servicio",
+            description="Tu contraseña sigue funcionando siempre: si el móvil no responde, se te pedirá como siempre.")
+        self.service_row = Adw.ActionRow(title="Servicio", subtitle="Comprobando…")
+        self.service_icon_box = Gtk.Box()
+        self.service_row.add_prefix(self.service_icon_box)
+        self.service_btn = Gtk.Button(label="Arrancar", valign=Gtk.Align.CENTER, visible=False)
+        self.service_btn.connect("clicked", self.on_restart)
+        self.service_row.add_suffix(self.service_btn)
+        status.add(self.service_row)
+
         upd = Adw.PreferencesGroup(title="Actualizaciones")
         self.version_row = Adw.ActionRow(
             title=f"MobileLogin {PROJECT.get('version', '')}",
             subtitle="Se actualiza solo: el PC busca versiones nuevas al arrancar y cada 6 horas, "
-                     "y lleva la app del móvil a la misma versión.")
-        self.version_row.add_prefix(Gtk.Image(icon_name="software-update-available-symbolic"))
+                     "y comprueba su firma antes de instalar.")
+        self.version_row.add_prefix(circle_icon("dl"))
         self.update_btn = Gtk.Button(label="Buscar ahora", valign=Gtk.Align.CENTER)
         self.update_btn.connect("clicked", self.on_update)
         self.version_row.add_suffix(self.update_btn)
         upd.add(self.version_row)
         # Comprobación de que los archivos instalados son los del paquete firmado.
         self.integrity_row = Adw.ActionRow(title="Archivos del programa", subtitle="Comprobando…")
-        self.integrity_row.add_prefix(Gtk.Image(icon_name="security-high-symbolic"))
+        self.integrity_row.add_prefix(circle_icon("shield", "ok"))
         upd.add(self.integrity_row)
-        page.add(upd)
 
-        # --- App del móvil
-        apk = Adw.PreferencesGroup(title="App para Android")
-        apk_row = Adw.ActionRow(title="Descarga MobileLogin en tu móvil",
-                                subtitle="Android 10 o superior, con huella")
-        apk_row.add_prefix(Gtk.Image(icon_name="folder-download-symbolic"))
-        apk_btn = Gtk.Button(label="Mostrar QR", valign=Gtk.Align.CENTER)
-        apk_btn.connect("clicked", self.on_apk)
-        apk_row.add_suffix(apk_btn)
-        apk.add(apk_row)
-        page.add(apk)
+        self.apps_group = Adw.PreferencesGroup(title="Versión de la app en cada móvil")
+        self.app_rows = []
+        return self.page(status, upd, self.apps_group)
 
-        # --- Móviles
-        self.devices_group = Adw.PreferencesGroup(
-            title="Tus móviles",
-            description=f"Móviles que pueden aprobar el acceso de «{USER}»")
-        add = Gtk.Button(label="Añadir móvil", valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
-        add.connect("clicked", self.on_add)
-        self.devices_group.set_header_suffix(add)
-        self.empty_row = Adw.ActionRow(title="Todavía no hay ningún móvil",
-                                       subtitle="Pulsa «Añadir móvil» para empezar")
-        page.add(self.devices_group)
+    def page_android(self):
+        self.qr_pic = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True)
+        self.qr_pic.set_size_request(240, 240)
+        frame = Gtk.Box(css_classes=["ml-qr"], valign=Gtk.Align.START)
+        frame.append(self.qr_pic)
+        self.qr_msg = Gtk.Label(label="Preparando el código…", css_classes=["dim-label"], visible=True)
+        steps = Gtk.Label(wrap=True, xalign=0, use_markup=True, hexpand=True, label=(
+            "<big><b>Descarga MobileLogin en tu móvil</b></big>\n"
+            "<span foreground='#b8a5b0'>Android 10 o superior, con huella</span>\n\n"
+            "<b>1.</b> Abre la <b>cámara</b> del móvil y apunta al código.\n"
+            "<b>2.</b> Descarga e instala la app.\n"
+            "<b>3.</b> Si Android lo pide, permite instalar apps de este origen.\n"
+            "<b>4.</b> Vuelve a «Móviles» y pulsa «Añadir móvil»."))
+        row = Gtk.Box(spacing=24, margin_top=8, margin_bottom=8)
+        row.append(frame)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, hexpand=True)
+        col.append(steps)
+        col.append(self.qr_msg)
+        url = Gtk.Label(label=APK_URL, wrap=True, selectable=True, xalign=0, css_classes=["dim-label", "caption"])
+        col.append(url)
+        row.append(col)
+        g = Adw.PreferencesGroup()
+        g.add(row)
+        note = Gtk.Box(spacing=10, css_classes=["ml-note"])
+        note.append(icon("warn", AMBER, 18))
+        note.append(Gtk.Label(wrap=True, xalign=0, hexpand=True, label=(
+            "Android avisará con Play Protect en cada versión nueva: es normal, la app se distribuye fuera de Google Play.")))
+        g2 = Adw.PreferencesGroup()
+        g2.add(note)
+        return self.page(g, g2)
 
-        # --- Actividad
-        self.activity_group = Adw.PreferencesGroup(title="Actividad reciente")
-        page.add(self.activity_group)
+    def load_apk(self):
+        if self.apk_loaded:
+            return
 
-        view.set_content(page)
-        self.toasts.set_child(view)
-        self.set_content(self.toasts)
-        self.reload()
-        self.check_integrity()  # una vez al abrir (lee todos los archivos del paquete)
-        GLib.timeout_add_seconds(10, lambda: (self.reload(), True)[1])
-        # Estado de conexión de cada móvil, casi en tiempo real.
-        GLib.timeout_add_seconds(3, lambda: (run([CTL, "devices", "--json"], self.got_devices), True)[1])
+        def done(ok, out, err):
+            if ok:
+                self.apk_loaded = True
+                self.qr_pic.set_paintable(Gdk.Texture.new_from_bytes(GLib.Bytes.new(out.encode())))
+                self.qr_msg.set_visible(False)
+            else:
+                self.qr_msg.set_label(friendly_error(err))
+
+        run([CTL, "qr", "--svg", APK_URL], done)
 
     # ------------------------------------------------------------ utilidades
-
-    def toast(self, text):
-        self.toasts.add_toast(Adw.Toast(title=text, timeout=4))
 
     def check_integrity(self):
         """`dpkg --verify` (.deb) o `rpm -V` (.rpm) comparan cada archivo instalado con la suma del
@@ -386,21 +738,28 @@ class Window(Adw.ApplicationWindow):
         self.net_rows = []
         if not ok:
             self.net_current.set_subtitle("No se pudo consultar")
+            self.stat_net.set_label("—")
             return
         d = json.loads(out)
         cur, trusted = d.get("current"), d.get("trusted", [])
         known = any(t["id"] == cur for t in trusted)
         if not cur:
             self.net_current.set_subtitle("No se reconoce la red (¿sin conexión?)")
+            self.stat_net.set_label("Sin red")
         elif not trusted:
             self.net_current.set_subtitle("Se atiende al móvil en cualquier red")
+            self.stat_net.set_label("Cualquiera")
         else:
             self.net_current.set_subtitle("De confianza: se atiende al móvil" if known
                                           else "No es de confianza: aquí NO se atiende al móvil")
+            self.stat_net.set_label("De confianza" if known else "No es de confianza")
+        self.stat_net.remove_css_class("ml-stat-value")
+        self.stat_net.add_css_class("title-3")
         self.net_trust_btn.set_visible(bool(cur) and not known)
         for t in trusted:
             row = Adw.ActionRow(title=GLib.markup_escape_text(t["label"]),
                                 subtitle=f"Router {t['id']} · añadida {ago(t['added_at'])}")
+            row.add_prefix(circle_icon("wifi"))
             btn = Gtk.Button(label="Quitar", valign=Gtk.Align.CENTER, css_classes=["flat"])
             btn.connect("clicked", self.on_untrust_network, t["id"])
             row.add_suffix(btn)
@@ -429,16 +788,35 @@ class Window(Adw.ApplicationWindow):
         run(["systemctl", "is-active", "mobilelogind"], self.got_service)
         run([GDM, "status-all"], self.got_gdm)
         run([CTL, "devices", "--json"], self.got_devices)
-        run([CTL, "audit", "--json", "--limit", "60"], self.got_audit)
+        run([CTL, "audit", "--json", "--limit", "200"], self.got_audit)
         run([CTL, "networks", "--json"], self.got_networks)
 
     # ------------------------------------------------------------ estado
 
+    @staticmethod
+    def swap_icon(box, name, color, size=18):
+        child = box.get_first_child()
+        if child is not None:
+            box.remove(child)
+        box.append(icon(name, color, size))
+
     def got_service(self, ok, out, _err):
         active = ok and out.strip() == "active"
+        self.service_active = active
         self.service_row.set_subtitle("En marcha" if active else "Detenido: el móvil no podrá aprobar accesos")
-        self.service_icon.set_from_icon_name("emblem-ok-symbolic" if active else "dialog-warning-symbolic")
+        self.swap_icon(self.service_icon_box, "check" if active else "warn", GREEN if active else AMBER)
         self.service_btn.set_visible(not active)
+        # Resumen
+        self.swap_icon(self.status_icon_box, "check" if active else "warn", GREEN if active else RED, 22)
+        self.status_title.set_label("Todo en orden" if active else "El servicio MobileLogin no está en marcha")
+        self.status_text.set_label("El servicio está en marcha y tu contraseña siempre funciona como respaldo."
+                                   if active else "El móvil no podrá aprobar accesos; la contraseña sigue funcionando.")
+        self.status_btn.set_visible(not active)
+        if active:
+            self.status_box.remove_css_class("bad")
+        else:
+            self.status_box.add_css_class("bad")
+        self.foot.set_label(f"MobileLogin {PROJECT.get('version', '')}\n" + ("Servicio en marcha" if active else "Servicio detenido"))
 
     def on_restart(self, btn):
         btn.set_sensitive(False)
@@ -464,6 +842,8 @@ class Window(Adw.ApplicationWindow):
             else:
                 row.set_active(mode == "on")
         self.switch_busy = False
+        active = sum(1 for m in state.values() if m.strip() in ("on", "strict"))
+        self.stat_sites.set_label(f"{active} de {len(state)}" if state else "—")
 
     def on_mode(self, row, _pspec, site):
         if self.switch_busy:
@@ -538,43 +918,52 @@ class Window(Adw.ApplicationWindow):
         for r in self.device_rows:
             self.devices_group.remove(r)
         self.device_rows = []
+        for r in self.app_rows:
+            self.apps_group.remove(r)
+        self.app_rows = []
         if not ok:
             row = Adw.ActionRow(title="No se pudo leer la lista", subtitle=friendly_error(err))
             self.devices_group.add(row)
             self.device_rows.append(row)
+            self.stat_phones.set_label("—")
             return
         self.devices = json.loads(out)
         active = [d for d in self.devices if not d.get("revoked_at")]
         self.update_badge(len(active))
+        n_on = sum(1 for d in active if d.get("connected"))
+        self.stat_phones.set_label(f"{n_on} de {len(active)}")
+        self.nav_badge.set_label(str(len(active)))
+        self.nav_badge.set_visible(bool(active))
+        self.empty_note.set_visible(not active)
         if not active:
             self.devices_group.add(self.empty_row)
             self.device_rows.append(self.empty_row)
+        latest = PROJECT.get("apk_version")
         for d in active:
             where = "chip de seguridad StrongBox" if "StrongBox" in d["attestation"] else \
                 "simulador de pruebas" if "simulador" in d["attestation"] else "almacén seguro del móvil"
-            verified = " · verificado por Google" if "verificada por Google" in d["attestation"] else ""
+            verified = " · verificada por Google" if "verificada por Google" in d["attestation"] else ""
             app = d.get("app_version")
-            latest = PROJECT.get("apk_version")
-            app_text = ""
-            if app:
-                app_text = f"\nApp {app}"
-                if latest and app != latest:
-                    app_text += f" · se le ofrecerá la {latest} al conectarse"
-            row = Adw.ActionRow(title=GLib.markup_escape_text(d["name"]),
-                                subtitle=f"Añadido {ago(d['created_at'])} · clave en {where}{verified}{app_text}")
-            row.add_prefix(Gtk.Image(icon_name="phone-symbolic"))
-            # Burbuja verde: conectado ahora (puede aprobar al momento). Roja: sin conexión.
             on = bool(d.get("connected"))
-            dot = Gtk.Label(use_markup=True, valign=Gtk.Align.CENTER,
-                            label=f"<span foreground='{'#2ec27e' if on else '#e01b24'}' size='x-large'>●</span>",
-                            tooltip_text="Conectado ahora: puede aprobar" if on else "Sin conexión ahora")
-            row.add_suffix(dot)
-            row.set_subtitle(("Conectado ahora · " if on else "Sin conexión · ") + row.get_subtitle())
+            row = Adw.ActionRow(title=GLib.markup_escape_text(d["name"]),
+                                subtitle=f"{'Conectado ahora' if on else 'Sin conexión'} · añadido {ago(d['created_at'])} · "
+                                         f"clave en {where}{verified}" + (f" · app {app}" if app else ""))
+            row.add_prefix(circle_icon("phone", "ok" if on else ""))
+            row.add_suffix(chip("Puede aprobar" if on else "Desconectado", "ok" if on else ""))
             btn = Gtk.Button(label="Quitar", valign=Gtk.Align.CENTER, css_classes=["destructive-action", "flat"])
             btn.connect("clicked", self.on_revoke, d)
             row.add_suffix(btn)
             self.devices_group.add(row)
             self.device_rows.append(row)
+            # Versión de la app (página «Servicio y actualizaciones»)
+            if app:
+                uptodate = not latest or app == latest
+                arow = Adw.ActionRow(title=GLib.markup_escape_text(f"{d['name']} · app {app}"),
+                                     subtitle="" if uptodate else f"Se le ofrecerá la {latest} al conectarse")
+                arow.add_suffix(chip("Al día" if uptodate else "Se actualizará", "ok" if uptodate else "warn"))
+                self.apps_group.add(arow)
+                self.app_rows.append(arow)
+        self.apps_group.set_visible(bool(self.app_rows))
 
     def on_revoke(self, _btn, d):
         dlg = Adw.AlertDialog(
@@ -613,15 +1002,6 @@ class Window(Adw.ApplicationWindow):
 
         run(["pkexec", GDM, "update"], done)
 
-    def on_apk(self, _btn):
-        def done(ok, out, err):
-            if ok:
-                ApkDialog(out).present(self)
-            else:
-                self.toast(friendly_error(err))
-
-        run([CTL, "qr", "--svg", APK_URL], done)
-
     def on_add(self, btn):
         btn.set_sensitive(False)
         known = [d["id"] for d in self.devices]
@@ -638,28 +1018,63 @@ class Window(Adw.ApplicationWindow):
 
     # ------------------------------------------------------------ actividad
 
-    def got_audit(self, ok, out, _err):
+    def on_filter(self, btn, key):
+        if btn.get_active():
+            self.filter = key
+            self.render_activity()
+
+    def activity_row(self, e, names):
+        title, ico, kind, _cat = EVENTS[e["event"]]
+        extra = GLib.markup_escape_text(names.get(e.get("device_id") or "", ""))
+        detail = GLib.markup_escape_text(e.get("detail") or "") if e["event"] == "failed_attempts_omitted" else ""
+        sub = ago(e["ts"]) + (f" · {extra}" if extra else "") + (f" · {detail}" if detail else "")
+        row = Adw.ActionRow(title=title, subtitle=sub)
+        row.add_prefix(circle_icon(ico, kind))
+        return row
+
+    def render_activity(self):
         for r in self.activity_rows:
             self.activity_group.remove(r)
         self.activity_rows = []
-        entries = [e for e in (json.loads(out) if ok else []) if e["event"] in EVENTS][:10]
-        if not entries:
-            entries_row = Adw.ActionRow(title="Sin actividad todavía")
-            self.activity_group.add(entries_row)
-            self.activity_rows.append(entries_row)
+        for r in self.recent_rows:
+            self.recent_group.remove(r)
+        self.recent_rows = []
         names = {d["id"]: d["name"] for d in self.devices}
-        for e in entries:
-            title, icon = EVENTS[e["event"]]
-            extra = GLib.markup_escape_text(names.get(e.get("device_id") or "", ""))
-            row = Adw.ActionRow(title=title, subtitle=ago(e["ts"]) + (f" · {extra}" if extra else ""))
-            row.add_prefix(Gtk.Image(icon_name=icon))
-            self.activity_group.add(row)
-            self.activity_rows.append(row)
+        shown = [e for e in self.audit_entries if self.filter == "all" or EVENTS[e["event"]][3] == self.filter][:50]
+        if not shown:
+            r = Adw.ActionRow(title="Sin actividad de este tipo" if self.audit_entries else "Sin actividad todavía")
+            self.activity_group.add(r)
+            self.activity_rows.append(r)
+        for e in shown:
+            r = self.activity_row(e, names)
+            self.activity_group.add(r)
+            self.activity_rows.append(r)
+        recent = self.audit_entries[:3]
+        if not recent:
+            r = Adw.ActionRow(title="Sin actividad todavía")
+            self.recent_group.add(r)
+            self.recent_rows.append(r)
+        for e in recent:
+            r = self.activity_row(e, names)
+            self.recent_group.add(r)
+            self.recent_rows.append(r)
+
+    def got_audit(self, ok, out, _err):
+        self.audit_entries = [e for e in (json.loads(out) if ok else []) if e["event"] in EVENTS]
+        self.render_activity()
 
 
 class App(Adw.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+
+    def do_startup(self):
+        Adw.Application.do_startup(self)
+        # Un solo aspecto, el de Ubuntu (oscuro, berenjena y naranja).
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+        css = Gtk.CssProvider()
+        css.load_from_string(CSS)
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     def do_activate(self):
         win = self.props.active_window or Window(self)
