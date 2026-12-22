@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>MobileLogin · opciones de color</title>
+<style>
+/* Misma pantalla (Resumen) con cinco paletas, para elegir cuánto contraste. Solo diseño. */
+*{box-sizing:border-box}body{margin:0;background:#111;color:#eee;font:13px/1.4 Ubuntu,Cantarell,system-ui,sans-serif;padding:18px}
+h1{font-size:18px;margin:0 0 4px}p.s{margin:0 0 16px;color:#aaa}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(470px,1fr));gap:18px}
+.opt h2{font-size:14px;margin:0 0 2px}.opt small{display:block;color:#aaa;margin-bottom:8px;min-height:30px}
+.win{display:flex;height:330px;border-radius:12px;overflow:hidden;background:var(--bg);color:var(--text);border:1px solid #000}
+.side{width:140px;background:var(--side);border-right:1px solid var(--line);padding:8px 6px;display:flex;flex-direction:column;gap:2px;font-size:11.5px}
+.brand{display:flex;align-items:center;gap:7px;padding:2px 4px 10px;font-weight:700}
+.logo{width:24px;height:24px;border-radius:50%;border:3px solid var(--accent);background:var(--card)}
+.sec{font-size:9px;letter-spacing:.08em;color:var(--muted);padding:8px 6px 2px;font-weight:700}
+.it{padding:5px 8px;border-radius:7px}.it.on{background:var(--sel);color:var(--accentt);font-weight:700}
+.main{flex:1;padding:12px 14px;overflow:hidden}.main h3{margin:0 0 8px;font-size:12px;text-align:center;color:var(--muted)}
+.ban{display:flex;gap:8px;padding:9px 11px;border-radius:9px;background:var(--ok);border:1px solid var(--line);margin-bottom:8px}
+.ban b{display:block;font-size:12px}.ban span{color:var(--muted);font-size:11px}
+.st{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-bottom:8px}
+.c{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:7px 9px}.c small{color:var(--muted);font-size:10px}.c div{font-size:17px;font-weight:800}
+.rows{background:var(--card);border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.r{display:flex;gap:8px;align-items:center;padding:6px 9px;border-top:1px solid var(--line)}.r:first-child{border-top:0}
+.i{width:24px;height:24px;border-radius:7px;background:var(--sel);display:grid;place-items:center;color:var(--accentt)}
+.r b{display:block;font-size:11.5px;font-weight:600}.r span{font-size:10px;color:var(--muted)}
+.btn{display:inline-block;margin-top:8px;padding:4px 12px;border-radius:7px;background:var(--accent);color:#fff;font-weight:700;font-size:11px}
+[data-p=a]{--bg:#2c001e;--side:#26001a;--card:#3d1b33;--line:#5a3350;--text:#f5f0f3;--muted:#b8a5b0;--accent:#e95420;--accentt:#ff8a5c;--sel:rgba(233,84,32,.2);--ok:rgba(104,195,154,.14)}
+[data-p=b]{--bg:#3a2236;--side:#331d2f;--card:#463043;--line:#5b4458;--text:#e9e2e7;--muted:#b6a8b3;--accent:#e2602f;--accentt:#f09a74;--sel:rgba(226,96,47,.2);--ok:rgba(104,195,154,.13)}
+[data-p=c]{--bg:#3a2d38;--side:#322631;--card:#453842;--line:#594b56;--text:#e6e0e4;--muted:#aea2ac;--accent:#e2602f;--accentt:#ee9a78;--sel:rgba(226,96,47,.2);--ok:rgba(104,195,154,.13)}
+[data-p=d]{--bg:#302d2f;--side:#2a272a;--card:#3b383b;--line:#4f4a4e;--text:#e5e1e3;--muted:#a49ea2;--accent:#e2602f;--accentt:#ee9a78;--sel:rgba(226,96,47,.2);--ok:rgba(104,195,154,.13)}
+[data-p=e]{--bg:#4a2b43;--side:#42253b;--card:#563551;--line:#6d4c67;--text:#eee7ec;--muted:#c2b2bd;--accent:#e2602f;--accentt:#f4a584;--sel:rgba(226,96,47,.22);--ok:rgba(104,195,154,.14)}
+</style></head><body>
+<h1>Opciones de color</h1><p class="s">La misma pantalla con cinco paletas, de más a menos contraste con el fondo oscuro. El acento naranja se mantiene.</p>
+<div class="grid" id="g"></div>
+<script>
+const P=[['a','A · Actual','Berenjena muy oscura (#2c001e), texto casi blanco. El contraste más alto.'],
+['b','B · Ciruela suave','Mismo tono, más claro y menos saturado; texto algo apagado. El cambio más pequeño.'],
+['c','C · Berenjena grisácea','Morado desaturado hacia el gris: sigue siendo Ubuntu pero más calmado.'],
+['d','D · Gris cálido','Casi sin morado (estilo Yaru): fondo gris y el naranja como único color. El más tranquilo.'],
+['e','E · Medio tono','Berenjena más clara (#4a2b43): fondo y tarjetas más cercanos entre sí.']];
+document.getElementById('g').innerHTML=P.map(([k,t,d])=>`<div class="opt"><h2>${t}</h2><small>${d}</small>
+<div class="win" data-p="${k}"><div class="side"><div class="brand"><div class="logo"></div>MobileLogin</div>
+<div class="sec">PRINCIPAL</div><div class="it on">Resumen</div><div class="it">Móviles</div><div class="it">Dónde se usa</div>
+<div class="sec">RED</div><div class="it">Redes de confianza</div><div class="sec">REGISTRO</div><div class="it">Actividad</div></div>
+<div class="main"><h3>Resumen</h3><div class="ban"><b>✓ Todo en orden</b><span>El servicio está en marcha y tu contraseña siempre funciona.</span></div>
+<div class="st"><div class="c"><small>Móviles conectados</small><div>2 de 2</div></div><div class="c"><small>Sitios con móvil activado</small><div>3 de 3</div></div><div class="c"><small>Red actual</small><div style="font-size:12px;margin-top:4px">De confianza</div></div></div>
+<div class="rows"><div class="r"><div class="i">✓</div><div><b>Acceso aprobado con el móvil</b><span>hace 4 min · Pixel 10</span></div></div>
+<div class="r"><div class="i">⏰</div><div><b>Sin respuesta del móvil: se pidió la contraseña</b><span>hace 1 h</span></div></div></div>
+<span class="btn">Añadir móvil</span></div></div></div>`).join('');
+</script></body></html>
