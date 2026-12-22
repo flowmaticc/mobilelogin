@@ -118,11 +118,20 @@ if [[ -x "$B/mobilelogind" ]] && command -v pamtester >/dev/null; then
   sudo systemctl stop mobilelogind
   sudo install -d -o "$ATK" -m 755 /run/mobilelogin
   # El atacante pone su propio servicio, que aprobaría cualquier cosa, en /run/mobilelogin.
-  como "$B/mobilelogind" --db "$T/falso.sqlite" --socket "$SOCK" --listen 127.0.0.1:47281 --allow-unattested >/dev/null 2>&1 &
-  sleep 2
-  echo x | sudo pamtester ml-rojo "$ATK" authenticate >/dev/null 2>&1 && mal "PAM aceptó un servicio falso" || bien "PAM no habla con un servicio que no es de root"
-  sudo journalctl --since "-1 min" --no-pager | grep -q "no es de root" && bien "queda registrado («no es de root; se ignora»)" || mal "sin registro del servicio falso"
-  sudo pkill -u "$ATK" -x mobilelogind; sleep 1
+  install -m 0755 "$B/mobilelogind" "$T/falso-mobilelogind"
+  como "$T/falso-mobilelogind" --db "/tmp/mlrojo-falso.sqlite" --socket "$SOCK" --listen 127.0.0.1:47281 --allow-unattested >/dev/null 2>&1 &
+  # (el servicio falso pone su carpeta en 0700: se mira con sudo)
+  for _ in $(seq 50); do sudo test -S "$SOCK" && break; sleep 0.1; done
+  if [[ "$(sudo stat -c %U "$SOCK" 2>/dev/null)" == "$ATK" ]]; then
+    bien "el servicio falso del atacante escucha en $SOCK"
+    S0="$(date '+%Y-%m-%d %H:%M:%S')"
+    echo x | sudo pamtester ml-rojo "$ATK" authenticate >/dev/null 2>&1 && mal "PAM aceptó un servicio falso" || bien "PAM no da el acceso por bueno"
+    sudo journalctl --since "$S0" --no-pager | grep -q "no es de root" && bien "PAM lo rechaza por no ser de root («no es de root; se ignora»)" || mal "PAM no detectó que el servicio no era de root"
+  else
+    mal "no se pudo montar el servicio falso (prueba no válida)"
+  fi
+  sudo rm -f /tmp/mlrojo-falso.sqlite*
+  sudo pkill -f "$T/falso-mobilelogind"; sleep 1
   sudo rm -rf /run/mobilelogin /etc/pam.d/ml-rojo
   sudo systemctl start mobilelogind; sleep 3
   vivo && bien "servicio real restaurado" || mal "no se pudo restaurar el servicio real"
@@ -169,13 +178,22 @@ for l in f:
   sleep 32
   r="$(pide '{"cmd":"redeem","token":"'"$TOK2"'"}' "$TS")"
   grep -q '"error"' <<<"$r" && bien "RT-17 un token caduca a los 30 s" || mal "token caducado aceptado: $r"
-  # Dos solicitudes simultáneas: el móvil aprueba UNA; la otra no puede quedar aprobada.
-  "$B/phone-sim" --state "$ST" listen --auto approve --once >/dev/null 2>&1 & sleep 0.5
+  # Solicitudes simultáneas de dos usuarios: el móvil de U aprueba lo que le llega, y la de
+  # root (que no tiene móvil) no puede quedar aprobada por él.
+  "$B/phone-sim" --state "$ST" listen --auto approve >/dev/null 2>&1 & SIM=$!; sleep 0.5
   "$B/mobilelogin-ctl" --socket "$TS" test --user "$U" --service sudo --timeout 6 > "$T/a1" 2>&1 & A1=$!
-  "$B/mobilelogin-ctl" --socket "$TS" test --user "$U" --service polkit-1 --timeout 6 > "$T/a2" 2>&1 & A2=$!
+  "$B/mobilelogin-ctl" --socket "$TS" test --user root --service sudo --timeout 6 > "$T/a2" 2>&1 & A2=$!
   wait $A1; e1=$?; wait $A2; e2=$?
-  (( (e1 == 0) + (e2 == 0) == 1 )) && bien "RT-18 de dos solicitudes simultáneas, solo se aprueba la que firmó el móvil" \
-    || mal "solicitudes simultáneas: resultados $e1 y $e2"
+  kill $SIM 2>/dev/null
+  (( e1 == 0 && e2 != 0 )) && bien "RT-18 con solicitudes simultáneas de dos usuarios, el móvil solo aprueba la de su usuario" \
+    || mal "solicitudes simultáneas: usuario $e1, root $e2"
+  # Y una firma de una solicitud no sirve para otra pendiente a la vez (cruce de aprobaciones).
+  "$B/phone-sim" --state "$ST" listen --auto approve --once --capture "$T/cap.json" >/dev/null 2>&1 & sleep 0.5
+  "$B/mobilelogin-ctl" --socket "$TS" test --user "$U" --service sudo --timeout 6 >/dev/null 2>&1
+  "$B/phone-sim" --state "$ST" listen --auto approve --once --reuse-signature "$T/cap.json" > "$T/cruce" 2>&1 & S2=$!; sleep 0.5
+  "$B/mobilelogin-ctl" --socket "$TS" test --user "$U" --service polkit-1 --timeout 4 >/dev/null 2>&1 \
+    && mal "RT-19 una firma de otra solicitud aprobó la nueva" || bien "RT-19 la firma de una solicitud no aprueba otra"
+  wait $S2 2>/dev/null
   kill $W 2>/dev/null
 else
   echo "  (faltan $B/mobilelogind o $B/phone-sim: se omite)"
