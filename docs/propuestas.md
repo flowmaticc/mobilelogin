@@ -3,6 +3,36 @@
 Documento único de análisis y propuestas. **Nada de esto está implementado: no se ha cambiado
 código.** Los hallazgos salen de leer el código salvo que se diga que se probaron.
 
+## ⚠️ Limpieza pendiente (hacer desde el PC)
+
+- [ ] Borrar los archivos de las releases antiguas.
+- [ ] Borrar las ramas que ya no hacen falta.
+
+**Releases antiguas (v0.2.6 a v0.3.2):** se quiso borrar sus archivos conservando las releases.
+No se pudo desde la sesión (GitHub devuelve 403). Se hace desde el PC con `gh`:
+
+```bash
+R=flowmaticc/mobilelogin
+for tag in v0.3.2 v0.3.1 v0.3.0 v0.2.8 v0.2.7 v0.2.6; do
+  gh release view "$tag" --repo "$R" --json assets --jq '.assets[].name' |
+  while read -r f; do
+    gh release delete-asset "$tag" "$f" --repo "$R" --yes </dev/null
+  done
+done
+```
+
+**Ramas (2026-12-22):** la PR #24 ya está fusionada y todo el trabajo está en `main`. Falta borrar
+las ramas antiguas (desde la sesión da 403). Desde el PC, en el repositorio; `--merged` hace que
+solo liste las ya incluidas en `main`:
+
+```bash
+git checkout main && git pull && git fetch --prune
+git branch -r --merged origin/main --format='%(refname:lstrip=3)' | grep -vxE 'main|HEAD' |
+  xargs -r git push origin --delete
+```
+
+## Índice
+
 1. [Principio: decide el usuario](#1-principio-decide-el-usuario)
 2. [Auditoría de seguridad](#2-auditoría-del-código-actual)
 3. [Root protegido: endurecimiento](#3-fase-1-endurecimiento)
@@ -480,16 +510,6 @@ https://claude.ai/artifact/BCH5ZKS6y1F1zBAGPoa81Z (pulsar **Play**).
 4. Actualizaciones (apartado 8), U5 y rediseño.
 5. Root protegido, fases 2 y 3, y Bluetooth.
 
-**Ramas (2026-12-22):** la PR #24 ya está fusionada y todo el trabajo está en `main`. Falta borrar
-las ramas antiguas (desde la sesión da 403). Desde el PC, en el repositorio; `--merged` hace que
-solo liste las ya incluidas en `main`:
-
-```bash
-git checkout main && git pull && git fetch --prune
-git branch -r --merged origin/main --format='%(refname:lstrip=3)' | grep -vxE 'main|HEAD' |
-  xargs -r git push origin --delete
-```
-
 La hoja de ruta general está en [hoja-de-ruta.md](hoja-de-ruta.md).
 
 **Limpieza cuando esté todo hecho:**
@@ -498,16 +518,3 @@ La hoja de ruta general está en [hoja-de-ruta.md](hoja-de-ruta.md).
 - Borrar `docs/propuestas.md`, `docs/maqueta/app-movil.html` y `CLAUDE.md` cuando no quede nada
   pendiente (el repositorio es público).
 - Borrar las ramas que ya no se usen.
-
-**Releases antiguas (v0.2.6 a v0.3.2):** se quiso borrar sus archivos conservando las releases.
-No se pudo desde la sesión (GitHub devuelve 403). Se hace desde el PC con `gh`:
-
-```bash
-R=flowmaticc/mobilelogin
-for tag in v0.3.2 v0.3.1 v0.3.0 v0.2.8 v0.2.7 v0.2.6; do
-  gh release view "$tag" --repo "$R" --json assets --jq '.assets[].name' |
-  while read -r f; do
-    gh release delete-asset "$tag" "$f" --repo "$R" --yes </dev/null
-  done
-done
-```
