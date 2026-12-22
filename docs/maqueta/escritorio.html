@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MobileLogin · maqueta de la app de escritorio</title>
+<style>
+/* MAQUETA: solo diseño. No habla con el servicio; los datos son de ejemplo.
+   Fiel a lo que ya muestra gui/mobilelogin-settings, más lo nuevo marcado como «Nuevo». */
+:root{
+  --accent:#e95420; --radius:12px;
+  --green:#3a944a; --amber:#c88800; --red:#e62d42;
+}
+[data-theme=dark]{
+  --bg:#242424; --side:#1e1e1e; --card:#303030; --card2:#3a3a3a; --line:#454545;
+  --text:#f2f2f2; --muted:#a8a8a8; --shadow:0 8px 30px rgba(0,0,0,.5);
+  --green:#57e389; --amber:#f8e45c; --red:#ff7b63;
+}
+[data-theme=light]{
+  --bg:#fafafa; --side:#ebebeb; --card:#ffffff; --card2:#f2f2f2; --line:#dadada;
+  --text:#2b2b2b; --muted:#6b6b6b; --shadow:0 8px 30px rgba(0,0,0,.18);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:#111;color:var(--text);font:14px/1.45 Ubuntu,Cantarell,system-ui,sans-serif;display:grid;place-items:center}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+svg{display:block;flex-shrink:0}
+.window{width:min(1100px,100vw);height:min(760px,100vh);background:var(--bg);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;box-shadow:var(--shadow)}
+/* --- barra de título --- */
+.titlebar{height:48px;display:flex;align-items:center;gap:8px;padding:0 10px;background:var(--side);border-bottom:1px solid var(--line)}
+.titlebar .t{font-weight:700;margin:0 auto 0 4px}
+.iconbtn{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--muted)}
+.iconbtn:hover{background:var(--card2);color:var(--text)}
+.body{flex:1;display:flex;min-height:0}
+/* --- menú lateral --- */
+.sidebar{width:230px;background:var(--side);border-right:1px solid var(--line);padding:10px 8px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.sec{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:12px 10px 4px}
+.nav{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;color:var(--text);text-align:left;width:100%}
+.nav:hover{background:var(--card2)}
+.nav.on{background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--accent);font-weight:700}
+.nav .n{margin-left:auto;font-size:11px;font-weight:700;background:var(--accent);color:#fff;border-radius:99px;padding:0 7px}
+.sidefoot{margin-top:auto;padding:10px;font-size:12px;color:var(--muted)}
+/* --- contenido --- */
+.main{flex:1;overflow:auto;padding:24px 32px 40px}
+.page{max-width:720px;margin:0 auto}
+h1{font-size:24px;margin:0 0 2px}
+.sub{color:var(--muted);margin:0 0 20px}
+h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:22px 0 8px;display:flex;align-items:center;gap:8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;padding:12px 16px;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.row .tx{flex:1;min-width:0}
+.row .tx b{display:block;font-weight:600}
+.row .tx small{display:block;color:var(--muted);font-size:12.5px}
+.ic{width:38px;height:38px;border-radius:10px;background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent);display:grid;place-items:center;flex-shrink:0}
+.ic.g{background:color-mix(in srgb,var(--green) 20%,transparent);color:var(--green)}
+.ic.a{background:color-mix(in srgb,var(--amber) 22%,transparent);color:var(--amber)}
+.ic.r{background:color-mix(in srgb,var(--red) 20%,transparent);color:var(--red)}
+.btn{display:inline-flex;align-items:center;white-space:nowrap;padding:7px 14px;border-radius:8px;background:var(--card2);border:1px solid var(--line);font-weight:600}
+.btn:hover{filter:brightness(1.12)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.dan{color:var(--red)}
+.btn:disabled{opacity:.45;cursor:default}
+.chip{font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:99px;background:var(--card2);color:var(--muted);display:inline-flex;gap:5px;align-items:center}
+.chip.g{background:color-mix(in srgb,var(--green) 20%,transparent);color:var(--green)}
+.chip.a{background:color-mix(in srgb,var(--amber) 22%,transparent);color:var(--amber)}
+.chip.r{background:color-mix(in srgb,var(--red) 20%,transparent);color:var(--red)}
+.dot{width:8px;height:8px;border-radius:50%;background:currentColor}
+.seg{display:inline-flex;background:var(--card2);border:1px solid var(--line);border-radius:9px;padding:2px}
+.seg button{padding:5px 11px;border-radius:7px;font-size:12.5px;color:var(--muted);font-weight:600}
+.seg button.on{background:var(--accent);color:#fff}
+.seg button:disabled{opacity:.35;cursor:default}
+.banner{display:flex;gap:12px;align-items:center;padding:14px 16px;border-radius:var(--radius);border:1px solid var(--line);background:color-mix(in srgb,var(--green) 14%,var(--card))}
+.banner.bad{background:color-mix(in srgb,var(--red) 14%,var(--card))}
+.note{display:flex;gap:10px;padding:12px 14px;border-radius:10px;background:color-mix(in srgb,var(--amber) 14%,var(--card));border:1px solid var(--line);color:var(--text);font-size:13px;margin-top:10px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.stat{padding:14px 16px}
+.stat .v{font-size:26px;font-weight:800}
+.stat small{color:var(--muted)}
+.filters{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.filters button{padding:4px 12px;border-radius:99px;border:1px solid var(--line);background:var(--card);font-size:12.5px;font-weight:600;color:var(--muted)}
+.filters button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.empty{text-align:center;padding:40px 20px;color:var(--muted)}
+.empty .ic{margin:0 auto 10px;width:56px;height:56px;border-radius:50%}
+/* --- viabilidad --- */
+.tag{display:none;font-size:10.5px;font-weight:800;letter-spacing:.04em;padding:1px 7px;border-radius:5px;text-transform:none}
+body.via .tag{display:inline-block}
+.tag.hoy{background:#1d5a33;color:#bff0cf}
+.tag.nuevo{background:#0d4a7a;color:#c9e6ff}
+.tag.serv{background:#6b3e00;color:#ffe3b3}
+body.via .hl-hoy{outline:2px dashed #3fb26a;outline-offset:2px}
+body.via .hl-nuevo{outline:2px dashed #3d9bf0;outline-offset:2px}
+body.via .hl-serv{outline:2px dashed #f0a63d;outline-offset:2px}
+/* --- diálogos y avisos --- */
+.veil{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;place-items:center;z-index:5}
+.veil.on{display:grid}
+.dlg{width:min(440px,92vw);background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:var(--shadow)}
+.dlg h3{margin:0 0 6px;font-size:18px}
+.dlg .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}
+.qr{width:200px;height:200px;margin:12px auto;background:#fff;padding:10px;border-radius:10px}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:#111;color:#fff;padding:10px 18px;border-radius:99px;opacity:0;transition:.25s;z-index:9;border:1px solid #444}
+.toast.on{opacity:1;transform:translateX(-50%)}
+.demo{position:fixed;right:10px;top:10px;background:#000c;color:#fff;border-radius:10px;padding:8px 10px;font-size:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;z-index:8;max-width:520px;backdrop-filter:blur(6px)}
+.demo select,.demo button{background:#333;color:#fff;border:1px solid #666;border-radius:6px;padding:2px 6px;font:inherit}
+.demo .sw{width:16px;height:16px;border-radius:50%;border:2px solid transparent;padding:0}
+.demo .sw.on{border-color:#fff}
+details summary{cursor:pointer;color:var(--muted);padding:8px 0}
+code{background:var(--card2);padding:1px 6px;border-radius:5px;font-size:12.5px}
+@media (max-width:820px){.sidebar{width:64px}.nav span.l,.sec,.sidefoot,.nav .n{display:none}.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body class="via" data-theme="dark">
+
+<div class="demo">
+  <b>Maqueta</b>
+  <label>Estado <select id="estado">
+    <option value="normal">Con 2 móviles</option><option value="vacio">Sin móviles</option><option value="parado">Servicio detenido</option>
+  </select></label>
+  <label>Tema <select id="tema"><option value="dark">Oscuro</option><option value="light">Claro</option></select></label>
+  <span>Acento <span id="acentos"></span></span>
+  <label><input type="checkbox" id="via" checked> Ver qué es viable</label>
+  <span><span class="tag hoy" style="display:inline-block">Existe hoy</span> <span class="tag nuevo" style="display:inline-block">Nuevo, con datos que ya da el servicio</span> <span class="tag serv" style="display:inline-block">Nuevo, pide cambios en el servicio</span></span>
+</div>
+
+<div class="window">
+  <div class="titlebar">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/><path d="M9.5 9.5a3.5 3.5 0 0 1 5 0M10.8 12a1.7 1.7 0 0 1 2.4 0"/></svg>
+    <div class="t">Inicio de sesión con el móvil</div>
+    <button class="iconbtn" title="Actualizar" onclick="toast('Actualizado')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15"/></svg></button>
+  </div>
+  <div class="body">
+    <nav class="sidebar" id="nav"></nav>
+    <main class="main"><div class="page" id="page"></div></main>
+  </div>
+</div>
+
+<div class="veil" id="veil"><div class="dlg" id="dlg"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ---------- iconos (trazo, estilo Lucide) ---------- */
+const P={
+ home:'<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
+ phone:'<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M12 18h.01"/>',
+ lock:'<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+ wifi:'<path d="M5 12.5a11 11 0 0 1 14 0M1.4 9a16 16 0 0 1 21.2 0M8.5 16a6 6 0 0 1 7 0M12 20h.01"/>',
+ list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+ server:'<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 7h.01M7 17h.01"/>',
+ android:'<path d="M5 16V10a7 7 0 0 1 14 0v6z"/><path d="M8 3l1.5 2M16 3l-1.5 2M9 10h.01M15 10h.01"/>',
+ shield:'<path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/>',
+ check:'<path d="M20 6L9 17l-5-5"/>', x:'<path d="M18 6L6 18M6 6l12 12"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>', trash:'<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+ warn:'<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>', info:'<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+ dl:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+ power:'<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>', fp:'<path d="M12 10a2 2 0 0 0-2 2c0 1-.1 2.5-.3 4M14 13c0 2.4 0 6.4-1 9M2 12a10 10 0 0 1 18-6M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .3-2M9 6.8a6 6 0 0 1 9 5.2v2"/>',
+ term:'<path d="M4 17l6-6-6-6M12 19h8"/>', gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+ moon:'<path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/>', globe:'<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/>'
+};
+const ic=(n,s=18)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${P[n]}</svg>`;
+const T=(k,txt)=>`<span class="tag ${k}">${txt}</span>`;
+const HOY=T('hoy','Existe hoy'), NUEVO=T('nuevo','Nuevo'), SERV=T('serv','Nuevo · pide servicio');
+
+/* ---------- datos de ejemplo ---------- */
+const MOVILES=[
+ {id:'a679dd12',n:'Pixel 10',on:true,sb:'StrongBox',ver:'0.3.1',add:'hace 2 días'},
+ {id:'5c1f90be',n:'Galaxy A7 (2018)',on:false,sb:'TEE',ver:'0.3.1',add:'hace 6 días'}];
+const SITIOS=[
+ {k:'gdm',t:'Pantalla de inicio y de bloqueo',s:'GNOME (GDM): contraseña o móvil, lo que llegue antes',m:'on',ic:'lock',rec:true},
+ {k:'sudo',t:'Comandos de administrador (sudo)',s:'En la terminal',m:'on',ic:'term'},
+ {k:'polkit',t:'Ventanas de administrador',s:'Instalar programas, cambiar ajustes del sistema…',m:'off',ic:'shield'},
+ {k:'ssh',t:'Acceso remoto (SSH)',s:'Entradas por SSH con contraseña (servidores)',m:'off',ic:'server'}];
+const REDES=[{l:'Casa',id:'a4:2b:b0:1c:77:e2',ago:'hace 5 días'}];
+const ACT=[
+ {c:'acc',i:'check',k:'g',t:'Acceso aprobado con el móvil',d:'Pantalla de inicio · Pixel 10',w:'hace 4 min'},
+ {c:'acc',i:'x',k:'a',t:'Sin respuesta del móvil: se pidió la contraseña',d:'sudo',w:'hace 1 h'},
+ {c:'mov',i:'plus',k:'g',t:'Móvil añadido',d:'Galaxy A7 (2018) · atestación verificada por Google',w:'hace 6 días'},
+ {c:'seg',i:'warn',k:'r',t:'Conexión rechazada de un móvil no autorizado',d:'192.168.1.77 · 3 intentos en 1 min',w:'hace 6 días'},
+ {c:'act',i:'lock',k:'',t:'Pantalla bloqueada desde el móvil',d:'Pixel 10 · con huella',w:'hace 8 días'},
+ {c:'seg',i:'dl',k:'',t:'Actualización 0.3.1 instalada',d:'Firma comprobada',w:'hace 9 días'}];
+const S={estado:'normal',filtro:'all',vista:'inicio'};
+
+/* ---------- utilidades ---------- */
+const $=s=>document.querySelector(s);
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>e.classList.remove('on'),2600)}
+function dialog(html){$('#dlg').innerHTML=html;$('#veil').classList.add('on')}
+function cerrar(){$('#veil').classList.remove('on');clearInterval(cerrar.t)}
+$('#veil').addEventListener('click',e=>{if(e.target.id==='veil')cerrar()});
+const movs=()=>S.estado==='vacio'?[]:MOVILES;
+const parado=()=>S.estado==='parado';
+function head(t,s){return `<h1>${t}</h1><p class="sub">${s}</p>`}
+function qr(){let c='',n=25,r=1;const f=(i,j)=>(i<7&&j<7)||(i<7&&j>=n-7)||(i>=n-7&&j<7);
+ for(let i=0;i<n;i++)for(let j=0;j<n;j++){r=(r*1103515245+12345)&0x7fffffff;let on=f(i,j)?((i%6==0||j%6==0||(i%6>1&&i%6<5&&j%6>1&&j%6<5))):((r>>16)&1);if(on)c+=`<rect x="${j}" y="${i}" width="1.02" height="1.02"/>`}
+ return `<svg class="qr" viewBox="0 0 ${n} ${n}" fill="#111">${c}</svg>`}
+
+/* ---------- menú ---------- */
+const MENU=[
+ ['Principal',[['inicio','home','Resumen'],['moviles','phone','Móviles'],['sitios','lock','Dónde se usa']]],
+ ['Red',[['redes','wifi','Redes de confianza']]],
+ ['Registro',[['actividad','list','Actividad']]],
+ ['Sistema',[['sistema','server','Servicio y actualizaciones'],['android','android','App para Android']]]];
+function menu(){let h='';for(const[s,it]of MENU){h+=`<div class="sec">${s}</div>`;for(const[k,i,l]of it){
+  const n=k==='moviles'&&movs().length?`<span class="n">${movs().length}</span>`:'';
+  h+=`<button class="nav ${S.vista===k?'on':''}" onclick="ir('${k}')">${ic(i)}<span class="l">${l}</span>${n}</button>`}}
+ h+=`<div class="sidefoot">MobileLogin 0.3.1<br>${parado()?'Servicio detenido':'Servicio en marcha'}</div>`;$('#nav').innerHTML=h}
+function ir(v){S.vista=v;pintar()}
+
+/* ---------- vistas ---------- */
+const V={
+inicio(){
+ const m=movs(),on=m.filter(x=>x.on).length,act=SITIOS.filter(s=>s.m!=='off').length;
+ const ban=parado()?`<div class="banner bad hl-hoy">${ic('warn',22)}<div class="tx"><b>El servicio MobileLogin no está en marcha</b><br><span style="color:var(--muted)">El móvil no podrá aprobar accesos; la contraseña sigue funcionando.</span></div><button class="btn pri" onclick="toast('Servicio en marcha')">Iniciar</button> ${HOY}</div>`
+  :`<div class="banner hl-hoy">${ic('check',22)}<div class="tx"><b>Todo en orden</b><br><span style="color:var(--muted)">El servicio está en marcha y tu contraseña siempre funciona como respaldo.</span></div>${HOY}</div>`;
+ return head('Resumen','Estado de MobileLogin en este equipo')+ban+`
+ <div class="grid hl-nuevo" style="margin-top:12px">
+  <div class="card stat"><small>Móviles conectados</small><div class="v">${on} <span style="font-size:15px;color:var(--muted)">de ${m.length}</span></div></div>
+  <div class="card stat"><small>Sitios con el móvil</small><div class="v">${act} <span style="font-size:15px;color:var(--muted)">de 4</span></div></div>
+  <div class="card stat"><small>Red actual</small><div class="v" style="font-size:18px;margin-top:8px"><span class="chip g"><span class="dot"></span>De confianza</span></div></div>
+ </div><div style="margin:4px 0">${NUEVO}</div>
+ ${m.length?'':`<div class="note">${ic('info',18)}<div>Todavía no hay ningún móvil. <b>Añade uno</b> para poder aprobar accesos con la huella. <button class="btn pri" style="margin-left:8px" onclick="vincular()">Añadir móvil</button></div></div>`}
+ <h2>Actividad reciente ${NUEVO}</h2><div class="card hl-nuevo">${ACT.slice(0,3).map(fila).join('')}</div>
+ <p style="text-align:right"><button class="btn" onclick="ir('actividad')">Ver toda la actividad</button></p>`},
+
+moviles(){
+ const m=movs();
+ const lista=m.length?m.map(x=>`<div class="row"><div class="ic ${x.on?'g':''}">${ic('phone')}</div><div class="tx"><b>${x.n}</b><small>${x.on?'Conectado ahora':'Sin conexión'} · añadido ${x.add} · clave en ${x.sb==='StrongBox'?'chip de seguridad StrongBox':'el entorno seguro (TEE)'} · verificada por Google · app ${x.ver}</small></div><span class="chip ${x.on?'g':''}"><span class="dot"></span>${x.on?'Puede aprobar':'Desconectado'}</span><button class="btn dan" onclick="quitar('${x.n}')">Quitar</button></div>`).join('')
+  :`<div class="empty"><div class="ic">${ic('phone',26)}</div><b>Todavía no hay ningún móvil</b><br>Pulsa «Añadir móvil» para empezar</div>`;
+ return head('Móviles','Móviles que pueden aprobar el acceso de «jose»')+
+ `<div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn pri hl-hoy" onclick="vincular()">${ic('plus',16)}&nbsp; Añadir móvil</button></div>
+ <div class="card hl-hoy">${lista}</div><div style="margin-top:4px">${HOY}</div>
+ ${m.length?`<h2>Qué puede hacer un móvil desde su menú ${SERV}</h2><div class="card hl-serv"><div class="row"><div class="tx"><b>Bloquear, cerrar sesión, reiniciar o apagar este PC</b><small>Cada acción exige la huella. Reiniciar y apagar solo para administradores.</small></div><div class="seg"><button class="on">Permitidas</button><button>Desactivadas</button></div></div></div><p class="sub" style="font-size:12.5px;margin-top:6px">Hoy las acciones están siempre permitidas; este ajuste (apagarlas desde el PC) necesitaría una opción nueva en el servicio.</p>`:''}`},
+
+sitios(){
+ const f=SITIOS.map(s=>{
+  const op=[['off','Solo contraseña'],['on','Móvil o contraseña'],['strict','Contraseña y móvil']];
+  const seg=`<div class="seg">${op.map(([k,l])=>`<button class="${s.m===k?'on':''}" ${(s.k==='gdm'&&k==='strict')?'disabled title="La pantalla de inicio queda para recuperar el equipo"':''} onclick="modo('${s.k}','${k}')">${l}</button>`).join('')}</div>`;
+  return `<div class="row"><div class="ic">${ic(s.ic)}</div><div class="tx"><b>${s.t}</b><small>${s.s}</small></div>${seg}</div>`}).join('');
+ return head('Dónde se usa','Elige en qué sitios interviene el móvil')+`<div class="card hl-hoy">${f}</div><div style="margin-top:4px">${HOY}</div>
+ <div class="note">${ic('shield',18)}<div><b>Siempre podrás recuperar el equipo.</b> La pantalla de inicio y la consola de texto nunca exigen el móvil. Si pierdes el móvil mientras usas «Contraseña y móvil» en sudo, SSH o las ventanas de administrador, entra desde la consola y elige «Solo contraseña».</div></div>
+ <h2>Qué significa cada modo</h2><div class="card"><div class="row"><div class="tx"><b>Solo contraseña</b><small>MobileLogin no interviene.</small></div></div><div class="row"><div class="tx"><b>Móvil o contraseña</b><small>Se espera unos segundos la aprobación con huella; si no llega, se pide la contraseña.</small></div></div><div class="row"><div class="tx"><b>Contraseña y móvil</b><small>Después de la contraseña hace falta aprobar en el móvil; sin móvil o sin red, no se entra por ese sitio.</small></div></div></div>`},
+
+redes(){
+ return head('Redes de confianza','El PC atiende al móvil solo en estas redes')+
+ `<div class="card hl-hoy"><div class="row"><div class="ic g">${ic('wifi')}</div><div class="tx"><b>Red actual</b><small>De confianza: se atiende al móvil</small></div><button class="btn" onclick="toast('Red añadida a las de confianza')">Confiar en esta red</button></div>
+ ${REDES.map(r=>`<div class="row"><div class="ic">${ic('wifi')}</div><div class="tx"><b>${r.l}</b><small>Router ${r.id} · añadida ${r.ago}</small></div><button class="btn dan" onclick="toast('Red quitada')">Quitar</button></div>`).join('')}</div><div style="margin-top:4px">${HOY}</div>
+ <div class="note">${ic('info',18)}<div>Sin ninguna red en la lista, el PC atiende al móvil en <b>cualquier red local</b>. La red se reconoce por la dirección del router: reduce la exposición en redes ajenas (cafeterías, hoteles), pero <b>no frena a quien ya esté en tu red ni a quien copie esa dirección</b>. La aprobación sigue exigiendo tu huella.</div></div>`},
+
+actividad(){
+ const fl=[['all','Todo'],['acc','Accesos'],['mov','Móviles'],['act','Acciones desde el móvil'],['seg','Seguridad']];
+ const it=ACT.filter(a=>S.filtro==='all'||a.c===S.filtro);
+ return head('Actividad','Lo que ha pasado en este equipo')+
+ `<div class="filters hl-nuevo">${fl.map(([k,l])=>`<button class="${S.filtro===k?'on':''}" onclick="S.filtro='${k}';pintar()">${l}</button>`).join('')} ${NUEVO}</div>
+ <div class="card hl-hoy">${it.length?it.map(fila).join(''):'<div class="empty">Sin actividad de este tipo</div>'}</div><div style="margin-top:4px">${HOY} lista · ${NUEVO} filtros</div>
+ <p class="sub" style="font-size:12.5px;margin-top:8px">Los intentos fallidos de móviles desconocidos se resumen: «3 intentos en 1 min», en vez de una línea por intento.</p>`},
+
+sistema(){
+ const p=parado();
+ return head('Servicio y actualizaciones','Estado de MobileLogin y de sus archivos')+
+ `<h2>Servicio ${HOY}</h2><div class="card hl-hoy"><div class="row"><div class="ic ${p?'r':'g'}">${ic('power')}</div><div class="tx"><b>Servicio</b><small>${p?'Detenido: el móvil no podrá aprobar accesos':'En marcha · TLS 1.3 · puerto 47200'}</small></div>${p?`<button class="btn pri" onclick="toast('Servicio en marcha')">Iniciar</button>`:`<button class="btn" onclick="toast('Servicio reiniciado')">Reiniciar</button>`}</div></div>
+ <h2>Actualizaciones ${HOY}</h2><div class="card hl-hoy">
+  <div class="row"><div class="ic">${ic('dl')}</div><div class="tx"><b>MobileLogin 0.3.1</b><small>Se actualiza solo: el PC busca versiones nuevas al arrancar y cada 6 horas, y comprueba su firma antes de instalar.</small></div><button class="btn" onclick="toast('Estás al día')">Buscar ahora</button></div>
+  <div class="row"><div class="ic g">${ic('shield')}</div><div class="tx"><b>Archivos del programa</b><small>Intactos: coinciden con el paquete instalado</small></div></div></div>
+ <h2>Versión de la app del móvil ${NUEVO}</h2><div class="card hl-nuevo"><div class="row"><div class="tx"><b>Pixel 10 · app 0.3.1</b><small>Al día</small></div><span class="chip g">Al día</span></div><div class="row"><div class="tx"><b>Galaxy A7 (2018) · app 0.3.1</b><small>Al día</small></div><span class="chip g">Al día</span></div></div>`},
+
+android(){
+ return head('App para Android','Instala MobileLogin en tu móvil')+
+ `<div class="card hl-hoy"><div class="row" style="align-items:flex-start;gap:24px;padding:20px">${qr()}<div class="tx" style="padding-top:10px"><b style="font-size:16px">Descarga MobileLogin en tu móvil</b><small>Android 10 o superior, con huella</small><ol style="color:var(--muted);padding-left:18px;line-height:1.7"><li>Abre la cámara del móvil y apunta al código.</li><li>Descarga e instala la app.</li><li>Si Android lo pide, permite instalar apps de este origen.</li><li>Vuelve a «Móviles» y pulsa «Añadir móvil».</li></ol></div></div></div><div style="margin-top:4px">${HOY}</div>
+ <div class="note">${ic('info',18)}<div>Android avisará con Play Protect en cada versión nueva: es normal, la app se distribuye fuera de Google Play.</div></div>`}
+};
+
+function fila(a){return `<div class="row"><div class="ic ${a.k}">${ic(a.i)}</div><div class="tx"><b>${a.t}</b><small>${a.d}</small></div><small style="color:var(--muted)">${a.w}</small></div>`}
+
+/* ---------- acciones ---------- */
+function modo(k,m){
+ const s=SITIOS.find(x=>x.k===k);
+ if(m==='strict'&&s.m!=='strict'){
+  dialog(`<h3>Exigir el móvil en «${s.t}»</h3><p style="color:var(--muted)">Además de la contraseña, hará falta aprobar con la huella en el móvil. Sin móvil, sin red o con el servicio parado <b>no se entrará por este sitio</b>. Podrás volver a «Solo contraseña» desde la consola.</p><div class="acts"><button class="btn" onclick="cerrar()">Cancelar</button><button class="btn pri" onclick="s2('${k}')">Exigir el móvil</button></div>`);return}
+ s.m=m;pintar();toast('Cambio aplicado: '+s.t)}
+function s2(k){SITIOS.find(x=>x.k===k).m='strict';cerrar();pintar();toast('Ahora hace falta contraseña y móvil')}
+function quitar(n){dialog(`<h3>Quitar «${n}»</h3><p style="color:var(--muted)">Ese móvil dejará de poder aprobar accesos al instante. Para volver a usarlo habrá que añadirlo de nuevo.</p><div class="acts"><button class="btn" onclick="cerrar()">Cancelar</button><button class="btn dan" onclick="cerrar();toast('Móvil quitado')">Quitar móvil</button></div>`)}
+function vincular(){
+ let left=300;const fmt=()=>`${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`;
+ dialog(`<h3>Añadir móvil ${HOY}</h3><p style="color:var(--muted);margin:0">Abre MobileLogin en el móvil y escanea este código.</p>${qr()}<div style="text-align:center;color:var(--muted)" id="cd">El código caduca en ${fmt()}</div>
+ <details><summary>Comprobación de seguridad</summary><p style="color:var(--muted);font-size:12.5px;margin:0">El móvil debe mostrar esta huella antes de continuar:<br><code>89d6 3aed 866e 8c4d ec72 6a42</code></p></details>
+ <div class="acts"><button class="btn" onclick="cerrar()">Cancelar</button></div>`);
+ cerrar.t=setInterval(()=>{left--;const e=$('#cd');if(e)e.textContent='El código caduca en '+fmt();if(left<=0)cerrar()},1000)}
+
+/* ---------- apariencia (como el acento del sistema en GNOME) ---------- */
+const AC={'Naranja Ubuntu':'#e95420',Azul:'#3584e4',Turquesa:'#2190a4',Verde:'#3a944a',Amarillo:'#c88800',Rojo:'#e62d42',Rosa:'#d56199',Morado:'#9141ac',Gris:'#6f8396'};
+$('#acentos').innerHTML=Object.entries(AC).map(([n,c])=>`<button class="sw ${c==='#e95420'?'on':''}" title="${n}" style="background:${c}" data-c="${c}"></button>`).join('');
+$('#acentos').addEventListener('click',e=>{const c=e.target.dataset.c;if(!c)return;document.documentElement.style.setProperty('--accent',c);document.querySelectorAll('.sw').forEach(b=>b.classList.toggle('on',b===e.target))});
+$('#tema').onchange=e=>document.body.dataset.theme=e.target.value;
+$('#estado').onchange=e=>{S.estado=e.target.value;pintar()};
+$('#via').onchange=e=>document.body.classList.toggle('via',e.target.checked);
+function pintar(){menu();$('#page').innerHTML=V[S.vista]();$('.main').scrollTop=0}
+pintar();
+</script>
+</body>
+</html>
