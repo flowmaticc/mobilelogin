@@ -118,3 +118,22 @@ Lo que sí había eran dos debilidades, ya corregidas:
    (`timedatectl show -p NTPSynchronized`).
 
 Pendiente: probar la app Android nueva en el móvil cuando la CI saque la APK.
+
+## Acciones desde el móvil y dos móviles a la vez (app 0.3.2, 2026-12-22)
+
+Servicio de la VM en modo `--simulate-actions` (las acciones se validan y se registran, **no se ejecutan**:
+el registro dice «acción … (simulada, no se ejecuta)» y la VM no se reinició). Pixel 10 y Samsung A7 (Android 10)
+vinculados al mismo usuario, los dos con la app 0.3.2.
+
+| Prueba | Resultado |
+| --- | --- |
+| Pixel: Bloquear, Cerrar sesión, Reiniciar, Apagar (cada una con huella) | Las cuatro solicitadas y firmadas (`action_requested` → `action_*` en 1–2 s) |
+| A7: Bloquear (huella) | Firmada y registrada (el primer intento no se confirmó: huella cancelada) |
+| Petición de acceso con los dos móviles conectados | «Solicitud enviada a 2 móviles»; aprobada en el Pixel |
+| ¿Se retira la petición del otro móvil al aprobar en uno? | Sí: el A7 mostró la pantalla de aprobación a los 2 s y volvió al menú a los 13 s, al aprobar en el Pixel |
+
+Esto cubre el camino que cambió la 0.3.2 al firmar una acción (sin comprobar la fecha con el reloj del móvil).
+
+**Dato extra del A7:** tras perderse su `adb reverse` y restaurarlo, tardó unos 30 s en volver a conectar con la
+app 0.3.2 (espera creciente). El PR «reintento más rápido» (tope de 5 s con la app a la vista) está pensado
+justo para esto.
