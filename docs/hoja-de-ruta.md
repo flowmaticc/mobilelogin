@@ -76,6 +76,18 @@ VM por distribución (Debian 13, Fedora con SELinux, Arch, Ubuntu Server, Kubunt
 AppArmor; repositorios firmados con GPG (APT y DNF); KDE y otros escritorios; móvil fuera de la red
 local; responder mDNS propio sin avahi; sistemas sin systemd (baja prioridad).
 
+**Cómo se prueba (decidido el 2026-12-23).** Cada distribución, en una VM, **con escritorio y sin escritorio**
+(servidor): Debian 13, Ubuntu 26.04 (escritorio y Server), Fedora con SELinux, openSUSE, Arch y Kubuntu.
+En cada una: instalar el `.deb` o `.rpm`, ejecutar `scripts/prueba-pam.sh`, `prueba-gdm-pam.sh` y
+`prueba-red-team-dinamica.sh`, vincular un móvil simulado y, en modo gráfico, comprobar pantalla de inicio y bloqueo;
+en modo servidor, `sudo` y `sshd`.
+
+**Cuidado del disco** (el disco de las VM no debe saturarse):
+- Una VM cada vez; discos `qcow2` finos y pequeños (10–15 GB).
+- Comprobar `df -h` antes y después de cada prueba.
+- **Después de cada prueba, borrar lo que ocupe mucho:** ISO descargadas, `target/` y caché de `cargo`, paquetes `.deb`/`.rpm` y APK descargados, instantáneas y la propia VM si ya no hace falta.
+- Compilar en una carpeta temporal que se elimina al terminar, nunca en el disco del sistema.
+
 ## 7. Al final, por petición
 
 | # | Tarea | Motivo de dejarlo último |
