@@ -44,66 +44,66 @@ APK_URL = f"https://github.com/{REPO}/releases/latest/download/MobileLogin.apk"
 # ---------------------------------------------------------------------------- aspecto Ubuntu
 # Tema único (berenjena y naranja de Ubuntu), igual que la maqueta docs/maqueta/escritorio.html.
 CSS = """
-@define-color window_bg_color #2c001e;
-@define-color window_fg_color #f5f0f3;
-@define-color view_bg_color #2c001e;
-@define-color view_fg_color #f5f0f3;
-@define-color headerbar_bg_color #26001a;
-@define-color headerbar_fg_color #f5f0f3;
-@define-color headerbar_backdrop_color #2c001e;
-@define-color headerbar_border_color #5a3350;
-@define-color sidebar_bg_color #26001a;
-@define-color sidebar_fg_color #f5f0f3;
-@define-color sidebar_backdrop_color #2c001e;
-@define-color sidebar_border_color #5a3350;
-@define-color card_bg_color #3d1b33;
-@define-color card_fg_color #f5f0f3;
-@define-color dialog_bg_color #3d1b33;
-@define-color dialog_fg_color #f5f0f3;
-@define-color popover_bg_color #3d1b33;
-@define-color popover_fg_color #f5f0f3;
-@define-color accent_bg_color #e95420;
+@define-color window_bg_color #302d2f;
+@define-color window_fg_color #e5e1e3;
+@define-color view_bg_color #302d2f;
+@define-color view_fg_color #e5e1e3;
+@define-color headerbar_bg_color #2a272a;
+@define-color headerbar_fg_color #e5e1e3;
+@define-color headerbar_backdrop_color #302d2f;
+@define-color headerbar_border_color #4f4a4e;
+@define-color sidebar_bg_color #2a272a;
+@define-color sidebar_fg_color #e5e1e3;
+@define-color sidebar_backdrop_color #302d2f;
+@define-color sidebar_border_color #4f4a4e;
+@define-color card_bg_color #3b383b;
+@define-color card_fg_color #e5e1e3;
+@define-color dialog_bg_color #3b383b;
+@define-color dialog_fg_color #e5e1e3;
+@define-color popover_bg_color #3b383b;
+@define-color popover_fg_color #e5e1e3;
+@define-color accent_bg_color #e2602f;
 @define-color accent_fg_color #ffffff;
-@define-color accent_color #ff8a5c;
+@define-color accent_color #ee9a78;
 @define-color success_color #68c39a;
 @define-color warning_color #e5a74d;
 @define-color error_color #ee7a7a;
 
 :root {
-  --window-bg-color: #2c001e; --window-fg-color: #f5f0f3;
-  --view-bg-color: #2c001e; --view-fg-color: #f5f0f3;
-  --headerbar-bg-color: #26001a; --headerbar-fg-color: #f5f0f3;
-  --headerbar-backdrop-color: #2c001e; --headerbar-border-color: #5a3350;
-  --sidebar-bg-color: #26001a; --sidebar-fg-color: #f5f0f3;
-  --sidebar-backdrop-color: #2c001e; --sidebar-border-color: #5a3350;
-  --card-bg-color: #3d1b33; --card-fg-color: #f5f0f3;
-  --dialog-bg-color: #3d1b33; --dialog-fg-color: #f5f0f3;
-  --popover-bg-color: #3d1b33; --popover-fg-color: #f5f0f3;
-  --accent-bg-color: #e95420; --accent-fg-color: #ffffff; --accent-color: #ff8a5c;
+  --window-bg-color: #302d2f; --window-fg-color: #e5e1e3;
+  --view-bg-color: #302d2f; --view-fg-color: #e5e1e3;
+  --headerbar-bg-color: #2a272a; --headerbar-fg-color: #e5e1e3;
+  --headerbar-backdrop-color: #302d2f; --headerbar-border-color: #4f4a4e;
+  --sidebar-bg-color: #2a272a; --sidebar-fg-color: #e5e1e3;
+  --sidebar-backdrop-color: #302d2f; --sidebar-border-color: #4f4a4e;
+  --card-bg-color: #3b383b; --card-fg-color: #e5e1e3;
+  --dialog-bg-color: #3b383b; --dialog-fg-color: #e5e1e3;
+  --popover-bg-color: #3b383b; --popover-fg-color: #e5e1e3;
+  --accent-bg-color: #e2602f; --accent-fg-color: #ffffff; --accent-color: #ee9a78;
   --success-color: #68c39a; --warning-color: #e5a74d; --error-color: #ee7a7a;
 }
 .ml-brand { font-weight: 800; }
-.ml-brand-sub { font-size: 0.8em; color: #b8a5b0; }
-.ml-section { font-size: 0.75em; font-weight: 800; letter-spacing: 1px; color: #b8a5b0; padding: 14px 12px 4px 12px; }
+.ml-brand-sub { font-size: 0.8em; color: #a49ea2; }
+.ml-section { font-size: 0.75em; font-weight: 800; letter-spacing: 1px; color: #a49ea2; padding: 14px 12px 4px 12px; }
 .navigation-sidebar > row { border-radius: 8px; margin: 1px 6px; padding: 2px 4px; }
-.navigation-sidebar > row:selected { background-color: alpha(#e95420, .20); color: #ff8a5c; font-weight: 700; }
-.ml-badge { background-color: #e95420; color: #ffffff; border-radius: 99px; padding: 0 7px; font-size: 0.8em; font-weight: 700; }
-.ml-circle { min-width: 38px; min-height: 38px; border-radius: 10px; background-color: alpha(#e95420, .20); }
+.navigation-sidebar > row:selected { background-color: alpha(#e2602f, .20); color: #ee9a78; font-weight: 700; }
+.ml-badge { background-color: #e2602f; color: #ffffff; border-radius: 99px; padding: 0 7px; font-size: 0.8em; font-weight: 700; }
+.ml-circle { min-width: 38px; min-height: 38px; border-radius: 10px; background-color: alpha(#e2602f, .20); }
 .ml-circle.ok { background-color: alpha(#68c39a, .22); }
 .ml-circle.bad { background-color: alpha(#ee7a7a, .22); }
 .ml-circle.warn { background-color: alpha(#e5a74d, .22); }
-.ml-status { border-radius: 12px; padding: 14px 16px; background-color: alpha(#68c39a, .14); border: 1px solid #5a3350; }
+.ml-status { border-radius: 12px; padding: 14px 16px; background-color: alpha(#68c39a, .14); border: 1px solid #4f4a4e; }
 .ml-status.bad { background-color: alpha(#ee7a7a, .14); }
-.ml-stat { border-radius: 12px; padding: 12px 16px; background-color: #3d1b33; border: 1px solid #5a3350; }
+.ml-stat { border-radius: 12px; padding: 12px 16px; background-color: #3b383b; border: 1px solid #4f4a4e; }
 .ml-stat-btn { padding: 0; border-radius: 12px; }
-.ml-stat-btn:hover .ml-stat { border-color: #e95420; background-color: alpha(#e95420, .10); }
+.ml-stat-btn:hover .ml-stat { border-color: #e2602f; background-color: alpha(#e2602f, .10); }
 .ml-stat-value { font-size: 1.9em; font-weight: 800; }
-.ml-chip { border-radius: 99px; padding: 1px 9px; font-size: 0.85em; font-weight: 700; background-color: #4a2640; color: #b8a5b0; }
+.ml-chip { border-radius: 99px; padding: 1px 9px; font-size: 0.85em; font-weight: 700; background-color: #484447; color: #a49ea2; }
 .ml-chip.ok { background-color: alpha(#68c39a, .22); color: #68c39a; }
 .ml-chip.warn { background-color: alpha(#e5a74d, .22); color: #e5a74d; }
-.ml-filter { border-radius: 99px; padding: 3px 12px; background-color: #3d1b33; border: 1px solid #5a3350; color: #b8a5b0; font-weight: 600; }
-.ml-filter:checked { background-color: #e95420; border-color: #e95420; color: #ffffff; }
-.ml-note { border-radius: 10px; padding: 12px 14px; background-color: alpha(#e5a74d, .14); border: 1px solid #5a3350; }
+.ml-filter { border-radius: 99px; padding: 3px 12px; background-color: #3b383b; border: 1px solid #4f4a4e; color: #a49ea2; font-weight: 600; }
+.ml-filter:checked { background-color: #e2602f; border-color: #e2602f; color: #ffffff; }
+.ml-note { border-radius: 10px; padding: 12px 14px; background-color: alpha(#e5a74d, .14); border: 1px solid #4f4a4e; }
 .ml-qr { background-color: #ffffff; border-radius: 10px; padding: 10px; }
 """
 
@@ -131,7 +131,7 @@ ICON_PATHS = {
     "chevron": '<path d="M9 18l6-6-6-6"/>',
     "reboot": '<path d="M23 4v6h-6"/><path d="M20.5 15A9 9 0 1 1 18.4 5.6L23 10"/>',
 }
-MUTED, ACCENT, WHITE = "#b8a5b0", "#ff8a5c", "#ffffff"
+MUTED, ACCENT, WHITE = "#a49ea2", "#ee9a78", "#ffffff"
 GREEN, AMBER, RED = "#68c39a", "#e5a74d", "#ee7a7a"
 _icon_cache = {}
 
@@ -695,7 +695,7 @@ class Window(Adw.ApplicationWindow):
         self.qr_msg = Gtk.Label(label="Preparando el código…", css_classes=["dim-label"], visible=True)
         steps = Gtk.Label(wrap=True, xalign=0, use_markup=True, hexpand=True, label=(
             "<big><b>Descarga MobileLogin en tu móvil</b></big>\n"
-            "<span foreground='#b8a5b0'>Android 10 o superior, con huella</span>\n\n"
+            "<span foreground='#a49ea2'>Android 10 o superior, con huella</span>\n\n"
             "<b>1.</b> Abre la <b>cámara</b> del móvil y apunta al código.\n"
             "<b>2.</b> Descarga e instala la app.\n"
             "<b>3.</b> Si Android lo pide, permite instalar apps de este origen.\n"

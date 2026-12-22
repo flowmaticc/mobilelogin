@@ -19,6 +19,30 @@ Tiempo = hasta que el servicio ve al móvil «conectado» (sondeo cada 0,2 s).
 | S5 | PC fuera 100 s, sin tocar el móvil | Reconecta **61 s** después de volver |
 | S5 | PC fuera 100 s y **abrir la app** al volver | **60 s**: abrir la app no acelera nada |
 
+## Repetición con la app 0.3.2 (publicada el mismo día)
+
+Misma serie, mismo Pixel y mismo camino USB, con la app 0.3.2 instalada desde el borrador de la versión.
+La 0.3.2 cambia cómo se cuenta el plazo de las peticiones, **no** el reintento de la conexión: se esperaba
+el mismo comportamiento y es lo que salió.
+
+| Escenario | 0.3.1 | 0.3.2 |
+| --- | --- | --- |
+| Reinicio del servicio con la app abierta | 2,3–2,9 s | 2,2–2,4 s |
+| Wifi apagado | se desconecta | se desconecta |
+| Wifi encendido de nuevo | 2,5–3,1 s | 2,8–3,5 s |
+| Datos móviles / modo avión | sin efecto | sin efecto |
+| PC fuera 15 s | 12 s | 11,1 s |
+| PC fuera 60 s | 28 s | 26,3 s |
+| PC fuera 100 s, sin tocar el móvil | 61 s | 56,2 s |
+| PC fuera 100 s y abrir la app | 60 s | 55,9 s |
+| App en segundo plano 60 s | sigue conectada | sigue conectada |
+| App cerrada a la fuerza | no reconecta sola | no reconecta sola |
+| Abrir la app tras cerrarla | < 1 s | 0,2 s |
+
+Conclusión: sigue pendiente la mejora principal (reintentar al abrir la app y limitar la espera con la app
+en primer plano). Con la 0.3.2, tras un corte del PC de 100 s el móvil tarda casi un minuto en volver aunque
+el usuario abra la app.
+
 ## Qué dice el código (`LinkService.kt`)
 
 - Con wifi, tras un fallo la espera empieza en **2 s y se duplica hasta 5 min** (2, 4, 8, 16, 32, 64…).
