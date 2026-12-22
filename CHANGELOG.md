@@ -7,7 +7,11 @@ nueva, se añade su sección **antes** de firmarla y publicarla.
 ## v0.3.3
 
 **Mejoras**
-- **La app del móvil reconecta mucho antes con el PC.** Al abrir la app, encender la pantalla o desbloquear, reintenta ya la conexión con los PC caídos. La espera entre intentos tiene un tope de 5 s con la app a la vista y 60 s en segundo plano (antes crecía hasta 5 min: tras un corte de 100 s del PC tardaba casi 1 min en volver aunque abrieras la app).
+- **La app del móvil reconecta mucho antes con el PC.** Medido con un Pixel 10 y un Samsung A7 tras un corte de 100 s del PC:
+  - **Abrir la app** o **encender la pantalla**: reconecta al instante (menos de 1 s). Antes, abrir la app no aceleraba nada y tardaba casi 1 min.
+  - **Con la app a la vista:** unos 11 s (antes 56 s).
+  - **En segundo plano sin tocar el móvil:** unos 52 s; el tope es de 60 s para no gastar batería.
+  - Los PC ya conectados no se tocan.
 - **App de escritorio:** nueva paleta de color «gris cálido», con menos contraste que la berenjena anterior y el naranja como único color.
 - **Resumen:** la tarjeta «Sitios con móvil activado» dice cuáles son los sitios (por ejemplo «inicio y bloqueo, sudo») y es un botón que abre «Dónde se usa».
 
