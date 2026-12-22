@@ -64,3 +64,26 @@ S1 requiere que SSH admita contraseña o `keyboard-interactive`.
 1. S1 y U1–U3: pueden dar acceso a otro o dejar al usuario fuera.
 2. A1–A4: afectan a cada aprobación.
 3. S2 y el resto.
+
+## U5. Tras actualizar, la app de escritorio sigue mostrando la versión anterior
+
+Observado por el usuario: si la versión nueva cambia la interfaz, hay que cerrar la app y
+volver a abrirla. La causa se ve en el código:
+
+- `gui/mobilelogin-settings` se carga una vez; actualizar el paquete cambia el archivo, no el
+  programa que ya está en marcha. `post-install` reinicia los servicios, no la app.
+- Es de instancia única (`do_activate`): abrirla otra vez desde el menú enseña la ventana vieja.
+- La versión mostrada (`PROJECT`) también se lee solo al arrancar.
+- `gui/mobilelogin-badge`, que arranca con la sesión, sigue con el código viejo hasta cerrar
+  sesión.
+
+**Propuesta**
+
+1. La app vigila `/usr/share/mobilelogin/project.json`. Si cambia la versión, muestra una franja
+   «MobileLogin se ha actualizado» con el botón **Reiniciar**, que la cierra y la vuelve a abrir
+   en la misma página.
+2. No reiniciar sola mientras haya un diálogo abierto (por ejemplo, el QR de vinculación).
+3. Lo mismo al terminar «Buscar ahora», y también con las actualizaciones automáticas.
+4. El indicador del dock se reinicia solo al detectar el cambio.
+
+Hay que comprobarlo con `.deb` y `.rpm`, actualizando con la app abierta.
