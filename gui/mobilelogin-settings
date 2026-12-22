@@ -22,6 +22,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 APP_ID = "org.mobilelogin.Settings"
+ICON_NAME = "org.mobilelogin.Settings"  # el icono no cambia aunque cambie el id de la aplicación
 CTL = "/usr/sbin/mobilelogin-ctl"
 GDM = "/usr/sbin/mobilelogin-gdm"
 USER = pwd.getpwuid(os.getuid()).pw_name
@@ -80,11 +81,6 @@ CSS = """
   --popover-bg-color: #3d1b33; --popover-fg-color: #f5f0f3;
   --accent-bg-color: #e95420; --accent-fg-color: #ffffff; --accent-color: #ff8a5c;
   --success-color: #68c39a; --warning-color: #e5a74d; --error-color: #ee7a7a;
-}
-.ml-logo {
-  min-width: 32px; min-height: 32px; border-radius: 9px; color: #ffffff;
-  background-image: linear-gradient(145deg, #e95420, #b8401a);
-  box-shadow: 0 2px 8px alpha(#e95420, .45);
 }
 .ml-brand { font-weight: 800; }
 .ml-brand-sub { font-size: 0.8em; color: #b8a5b0; }
@@ -164,6 +160,23 @@ def circle_icon(name, kind=""):
     img.set_margin_bottom(9)
     box.append(img)
     return box
+
+
+def app_logo(size=38):
+    """El logo de MobileLogin (huella en un aro naranja sobre berenjena). Instalado, sale del tema de
+    iconos del sistema; desde el repositorio, del SVG que acompaña al programa."""
+    theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+    if theme.has_icon(ICON_NAME):
+        img = Gtk.Image.new_from_icon_name(ICON_NAME)
+    else:
+        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), ICON_NAME + ".svg")
+        try:
+            img = Gtk.Image.new_from_paintable(Gdk.Texture.new_from_filename(path))
+        except GLib.Error:
+            img = Gtk.Image.new_from_icon_name("phone-symbolic")
+    img.set_pixel_size(size)
+    img.set_valign(Gtk.Align.CENTER)
+    return img
 
 
 def chip(text, kind=""):
@@ -387,10 +400,7 @@ class Window(Adw.ApplicationWindow):
     def build_sidebar(self):
         view = Adw.ToolbarView()
         header = Adw.HeaderBar(show_title=False)
-        logo = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, css_classes=["ml-logo"])
-        mark = icon("phone", WHITE, 18)
-        mark.set_hexpand(True)
-        logo.append(mark)
+        logo = app_logo(38)
         names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
         names.append(Gtk.Label(label="MobileLogin", xalign=0, css_classes=["ml-brand"]))
         names.append(Gtk.Label(label="Inicio de sesión con el móvil", xalign=0, css_classes=["ml-brand-sub"]))
