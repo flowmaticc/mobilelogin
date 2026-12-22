@@ -1,11 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Reglas de ufw de MobileLogin: solo se admite el móvil desde direcciones de RED LOCAL
-# (rangos privados y de enlace local), nunca desde Internet.
+# Reglas de cortafuegos de MobileLogin (ufw en Ubuntu/Debian; firewalld en Fedora, RHEL y
+# openSUSE): solo se admite el móvil desde direcciones de RED LOCAL (rangos privados y de
+# enlace local), nunca desde Internet.
 #   mobilelogin-firewall on    añade las reglas (si ufw está activo) y quita las antiguas
 #   mobilelogin-firewall off   quita todas las reglas de MobileLogin (y solo esas)
 #   mobilelogin-firewall status
-# Sin ufw, o con ufw inactivo, no hace nada: el servicio sigue exigiendo TLS con certificado
+# Sin cortafuegos activo, no hace nada: el servicio sigue exigiendo TLS con certificado
 # fijado y la firma del móvil, el cortafuegos solo reduce quién puede llegar a intentarlo.
 # Las redes públicas (cafeterías, hoteles) también usan rangos privados: ahí conviene apagar
 # el inicio con el móvil; el cortafuegos no distingue tu Wi-Fi de casa de otra.
@@ -17,6 +18,22 @@ NETS="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 fe80::/10 fc00::/7"
 
 have_ufw() { command -v ufw >/dev/null 2>&1; }
 active() { have_ufw && ufw status 2>/dev/null | grep -q "Status: active"; }
+have_firewalld() { command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; }
+
+# Reglas «rich» de firewalld: no llevan comentario, así que se reconocen por su texto exacto.
+fwd_rules() {
+  for n in $NETS; do
+    case "$n" in *:*) fam=ipv6 ;; *) fam=ipv4 ;; esac
+    echo "rule family=\"$fam\" source address=\"$n\" port port=\"$PORT\" protocol=\"tcp\" accept"
+    echo "rule family=\"$fam\" source address=\"$n\" port port=\"5353\" protocol=\"udp\" accept"
+  done
+}
+fwd() {  # fwd add|remove
+  fwd_rules | while IFS= read -r r; do
+    firewall-cmd --permanent --"$1"-rich-rule="$r" >/dev/null 2>&1 || true
+  done
+  firewall-cmd --reload >/dev/null 2>&1 || true
+}
 
 rules_off() {
   # Reglas antiguas (hasta 0.2.8), abiertas a cualquier origen: solo si llevan nuestro comentario.
@@ -30,6 +47,7 @@ rules_off() {
 
 case "${1:-}" in
   on)
+    if have_firewalld; then fwd add; exit 0; fi
     active || exit 0
     rules_off
     for n in $NETS; do
@@ -38,6 +56,7 @@ case "${1:-}" in
     done
     ;;
   off)
+    if have_firewalld; then fwd remove; fi
     have_ufw || exit 0
     rules_off
     for n in $NETS; do
@@ -46,7 +65,11 @@ case "${1:-}" in
     done
     ;;
   status)
-    if ! have_ufw; then echo "ufw no está instalado"; exit 0; fi
+    if have_firewalld; then
+      firewall-cmd --list-rich-rules 2>/dev/null | grep -F "port=\"$PORT\"" || echo "sin reglas de MobileLogin (firewalld)"
+      exit 0
+    fi
+    if ! have_ufw; then echo "ni ufw ni firewalld están activos"; exit 0; fi
     active || echo "ufw está desactivado"
     ufw status 2>/dev/null | grep "MobileLogin" || echo "sin reglas de MobileLogin"
     ;;

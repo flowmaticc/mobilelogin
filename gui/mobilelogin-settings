@@ -47,6 +47,13 @@ EVENTS = {
     "device_revoked": ("Móvil quitado", "list-remove-symbolic"),
     "decision_rejected": ("Respuesta rechazada por seguridad", "dialog-warning-symbolic"),
     "login_failed": ("Conexión rechazada de un móvil no autorizado", "dialog-warning-symbolic"),
+    "pair_failed": ("Vinculación rechazada", "dialog-warning-symbolic"),
+    "action_lock": ("Pantalla bloqueada desde el móvil", "system-lock-screen-symbolic"),
+    "action_logout": ("Sesión cerrada desde el móvil", "system-log-out-symbolic"),
+    "action_reboot": ("Reinicio pedido desde el móvil", "system-reboot-symbolic"),
+    "action_poweroff": ("Apagado pedido desde el móvil", "system-shutdown-symbolic"),
+    "action_unpair": ("Móvil quitado desde el propio móvil", "list-remove-symbolic"),
+    "action_rejected": ("Acción del móvil rechazada por seguridad", "dialog-warning-symbolic"),
 }
 
 
@@ -80,16 +87,20 @@ def run(argv, done):
     proc.communicate_utf8_async(None, None, finished)
 
 
-# Sitios donde el móvil puede sustituir a la contraseña (ver mobilelogin-gdm).
+# Sitios donde interviene el móvil (ver mobilelogin-gdm). El último campo dice si admite
+# «contraseña y móvil» (la pantalla de inicio no: queda para recuperar el equipo).
 SITES = [
     ("gdm", "Pantalla de inicio y de bloqueo",
-     "Al entrar en Ubuntu o desbloquearlo: escribe la contraseña o aprueba en el móvil"),
+     "Al entrar o desbloquear: escribe la contraseña o aprueba en el móvil", False),
     ("sudo", "Comandos de administrador (sudo)",
-     "En la terminal, sudo espera unos segundos a tu móvil antes de pedir la contraseña"),
+     "En la terminal", True),
     ("polkit", "Ventanas de administrador",
-     "Instalar programas, cambiar ajustes del sistema…: igual que sudo"),
+     "Instalar programas, cambiar ajustes del sistema…", True),
+    ("ssh", "Acceso remoto (SSH)",
+     "Entradas por SSH con contraseña (servidores)", True),
 ]
-
+# Opciones de los sitios con tres modos, en el orden del desplegable.
+MODES = [("off", "Solo contraseña"), ("on", "Móvil o contraseña"), ("strict", "Contraseña y móvil")]
 
 def friendly_error(err: str) -> str:
     err = (err or "").strip()
@@ -234,12 +245,33 @@ class Window(Adw.ApplicationWindow):
             description="Elige en qué momentos puede aprobar el móvil en lugar de escribir la contraseña.")
         self.switch_busy = False
         self.site_switches = {}
-        for site, title, subtitle in SITES:
-            row = Adw.SwitchRow(title=title, subtitle=subtitle)
-            row.connect("notify::active", self.on_switch, site)
+        for site, title, subtitle, strict in SITES:
+            if strict:
+                row = Adw.ComboRow(title=title, subtitle=subtitle,
+                                   model=Gtk.StringList.new([label for _, label in MODES]))
+                row.connect("notify::selected", self.on_mode, site)
+            else:
+                row = Adw.SwitchRow(title=title, subtitle=subtitle)
+                row.connect("notify::active", self.on_switch, site)
+            row.set_visible(False)  # se muestra si el sitio existe en este sistema
             sites.add(row)
             self.site_switches[site] = row
         page.add(sites)
+
+        # --- Redes de confianza
+        self.net_group = Adw.PreferencesGroup(
+            title="Redes de confianza",
+            description=("Si añades alguna, el PC solo atenderá al móvil cuando esté en una de ellas "
+                         "(por ejemplo, la Wi-Fi de casa) y no en otras redes, como la de una cafetería. "
+                         "Sin ninguna, lo atiende en cualquier red local."))
+        self.net_current = Adw.ActionRow(title="Red actual", subtitle="Comprobando…")
+        self.net_current.add_prefix(Gtk.Image(icon_name="network-wireless-symbolic"))
+        self.net_trust_btn = Gtk.Button(label="Confiar en esta red", valign=Gtk.Align.CENTER)
+        self.net_trust_btn.connect("clicked", self.on_trust_network)
+        self.net_current.add_suffix(self.net_trust_btn)
+        self.net_group.add(self.net_current)
+        self.net_rows = []
+        page.add(self.net_group)
 
         # --- Versión y actualizaciones
         upd = Adw.PreferencesGroup(title="Actualizaciones")
@@ -313,11 +345,71 @@ class Window(Adw.ApplicationWindow):
                 self.integrity_row.set_subtitle("No se pudo comprobar")
         run(["dpkg", "--verify", "mobilelogin"], done)
 
+    @staticmethod
+    def network_name():
+        """Nombre de la Wi-Fi actual (NetworkManager), o un nombre genérico."""
+        try:
+            import subprocess
+            out = subprocess.run(["nmcli", "-t", "-f", "active,ssid", "dev", "wifi"],
+                                 capture_output=True, text=True, timeout=3).stdout
+            for line in out.splitlines():
+                if line.startswith("yes:") and line[4:]:
+                    return line[4:]
+        except (OSError, Exception):
+            pass
+        return "Red por cable"
+
+    def got_networks(self, ok, out, _err):
+        for r in self.net_rows:
+            self.net_group.remove(r)
+        self.net_rows = []
+        if not ok:
+            self.net_current.set_subtitle("No se pudo consultar")
+            return
+        d = json.loads(out)
+        cur, trusted = d.get("current"), d.get("trusted", [])
+        known = any(t["id"] == cur for t in trusted)
+        if not cur:
+            self.net_current.set_subtitle("No se reconoce la red (¿sin conexión?)")
+        elif not trusted:
+            self.net_current.set_subtitle("Se atiende al móvil en cualquier red")
+        else:
+            self.net_current.set_subtitle("De confianza: se atiende al móvil" if known
+                                          else "No es de confianza: aquí NO se atiende al móvil")
+        self.net_trust_btn.set_visible(bool(cur) and not known)
+        for t in trusted:
+            row = Adw.ActionRow(title=GLib.markup_escape_text(t["label"]),
+                                subtitle=f"Router {t['id']} · añadida {ago(t['added_at'])}")
+            btn = Gtk.Button(label="Quitar", valign=Gtk.Align.CENTER, css_classes=["flat"])
+            btn.connect("clicked", self.on_untrust_network, t["id"])
+            row.add_suffix(btn)
+            self.net_group.add(row)
+            self.net_rows.append(row)
+
+    def on_trust_network(self, _btn):
+        def done(ok, _out, err):
+            if ok:
+                self.toast("Red añadida a las de confianza")
+            elif "126" not in err:
+                self.toast(friendly_error(err))
+            run([CTL, "networks", "--json"], self.got_networks)
+        run(["pkexec", CTL, "trust-network", "--label", self.network_name()], done)
+
+    def on_untrust_network(self, _btn, net_id):
+        def done(ok, _out, err):
+            if ok:
+                self.toast("Red quitada")
+            elif "126" not in err:
+                self.toast(friendly_error(err))
+            run([CTL, "networks", "--json"], self.got_networks)
+        run(["pkexec", CTL, "untrust-network", net_id], done)
+
     def reload(self):
         run(["systemctl", "is-active", "mobilelogind"], self.got_service)
         run([GDM, "status-all"], self.got_gdm)
         run([CTL, "devices", "--json"], self.got_devices)
         run([CTL, "audit", "--json", "--limit", "60"], self.got_audit)
+        run([CTL, "networks", "--json"], self.got_networks)
 
     # ------------------------------------------------------------ estado
 
@@ -344,8 +436,52 @@ class Window(Adw.ApplicationWindow):
         state = dict(line.split(None, 1) for line in out.splitlines() if " " in line) if ok else {}
         self.switch_busy = True
         for site, row in self.site_switches.items():
-            row.set_active(state.get(site, "").strip() == "on")
+            mode = state.get(site, "").strip()
+            row.set_visible(site in state)
+            if isinstance(row, Adw.ComboRow):
+                row.set_selected(next((i for i, (m, _) in enumerate(MODES) if m == mode), 0))
+            else:
+                row.set_active(mode == "on")
         self.switch_busy = False
+
+    def on_mode(self, row, _pspec, site):
+        if self.switch_busy:
+            return
+        mode = MODES[row.get_selected()][0]
+        if mode != "strict":
+            return self.apply_site(row, site, mode)
+        dlg = Adw.AlertDialog(
+            heading="¿Exigir también el móvil?",
+            body=("Con «Contraseña y móvil», además de la contraseña habrá que aprobar en el móvil. "
+                  "Si pierdes el móvil, no hay red o el servicio falla, NO podrás usar ese acceso.\n\n"
+                  "Para recuperar el equipo quedan la pantalla de inicio y la consola de texto con tu "
+                  "contraseña, y el modo de recuperación del arranque (ver «docs/modo-estricto.md»)."))
+        dlg.add_response("cancel", "Cancelar")
+        dlg.add_response("ok", "Exigir el móvil")
+        dlg.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE)
+
+        def answered(_d, response):
+            if response == "ok":
+                self.apply_site(row, site, "strict")
+            else:
+                run([GDM, "status-all"], self.got_gdm)
+        dlg.connect("response", answered)
+        dlg.present(self)
+
+    def apply_site(self, row, site, mode):
+        row.set_sensitive(False)
+        title = row.get_title()
+        label = dict(MODES).get(mode, mode)
+
+        def done(ok, out, err):
+            row.set_sensitive(True)
+            if ok:
+                self.toast(f"{title}: {label}")
+            elif "126" not in err:  # 126 = autenticación cancelada
+                self.toast(friendly_error(err))
+            run([GDM, "status-all"], self.got_gdm)
+
+        run(["pkexec", GDM, mode, site], done)
 
     def on_switch(self, row, _pspec, site):
         if self.switch_busy:

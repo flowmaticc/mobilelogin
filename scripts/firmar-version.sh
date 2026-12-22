@@ -49,7 +49,7 @@ sha256sum -c --quiet SHA256SUMS || die "algún fichero no coincide con SHA256SUM
 listed="$(awk '{print $2}' SHA256SUMS | sort)"
 present="$(ls -1 | grep -vx SHA256SUMS | sort)"
 [[ "$listed" == "$present" ]] || die "los ficheros del borrador no son exactamente los de SHA256SUMS"
-for f in mobilelogin_amd64.deb MobileLogin.apk install.sh; do
+for f in mobilelogin_amd64.deb mobilelogin_x86_64.rpm MobileLogin.apk install.sh; do
   grep -qx "[0-9a-f]\{64\}  $f" SHA256SUMS || die "falta $f en SHA256SUMS"
 done
 

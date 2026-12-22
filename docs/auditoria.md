@@ -1,4 +1,4 @@
-# Auditoría de seguridad y estabilidad — v0.3.0
+# Auditoría de seguridad y estabilidad — v0.3.1
 
 Revisión interna, no una auditoría externa independiente. Combina revisión del código, pruebas automáticas (CI: `cargo test`, `clippy`, `cargo audit`, `scripts/prueba-fase1.sh`, `scripts/prueba-firma.sh`) y pruebas manuales en una VM con Ubuntu 26.04 y en móviles reales (Pixel 10 con Android 17 y Samsung A7 con Android 10). La primera parte (0.2.1) es del 2026-12-20; la revisión complementaria (0.2.7–0.2.8) es del 2026-12-21.
 
@@ -65,6 +65,22 @@ Hallazgos de una tercera revisión estática (SEC-xxx), comprobados contra el c�
 
 Revisado sin cambios: el secreto del QR tiene 256 bits, se guarda como hash, es de un solo uso y caduca; los retos de acceso se consumen con una transición atómica (`pending → approved → consumed`); la matriz de PAM (sudo, sudo -i, polkit, GDM, login) llega siempre a la contraseña sin móvil y con el servicio parado.
 
+## Cambios de seguridad de 0.3.1
+
+| Tema | Antes | Ahora |
+| --- | --- | --- |
+| Contraseña sola | Siempre bastaba | Opcional «contraseña y móvil» en sudo, polkit y SSH ([modo-estricto.md](modo-estricto.md)); la pantalla de inicio y la consola quedan para recuperar el equipo |
+| Revocación de atestaciones | No se consultaba | Al vincular se consulta la lista de Google; sin Internet se usa la última guardada (7 días) o se anota que no se comprobó |
+| Redes públicas | El cortafuegos admitía cualquier red local | Opcional «redes de confianza»: fuera de ellas (identificadas por el router) el servicio no atiende al móvil |
+| SELinux (Fedora, RHEL, openSUSE) | sshd y la pantalla de inicio no podían hablar con el servicio | Política propia: el servicio en su dominio `mobilelogind_t` (sin cargar políticas ni cambiar a permisivo) y solo sshd, xdm, login, polkit y sudo pueden conectarse |
+| Pilas PAM de tipo Red Hat | — | En modo estricto, el `include` de system-auth pasa a `substack`: dentro de un include, su `sufficient pam_unix` daba el acceso por bueno sin evaluar el móvil |
+
+Probado en máquinas virtuales: Debian 13 servidor, Fedora 45 servidor con SELinux en modo enforcing y firewalld, y openSUSE Tumbleweed con SELinux. En todas: SSH real con contraseña en los tres modos, instalar, desinstalar y restauración exacta de los ficheros PAM.
+
+## Auditoría adversarial
+
+Matriz de 75 pruebas en [red-team.md](red-team.md): 40 automatizadas (`scripts/red-team.sh`, `prueba-fase1.sh`, `prueba-firma.sh` y tests), 20 comprobadas a mano en VM o con móvil real, 15 por diseño o revisión del código, y 6 con una parte dinámica aún pendiente. `red-team.sh` ataca el servicio instalado como un usuario local sin privilegios (órdenes de root, datos ajenos, agotamiento del socket, mensajes malformados, servicio falso en la ruta del sistema) y prueba tokens y solicitudes simultáneas; todo correcto.
+
 ## Revisado sin hallazgos
 
 - **Autorización:** cada aprobación es una firma ECDSA P-256 de un desafío de un solo uso, ligado al equipo, al usuario, al servicio y a la hora, con una clave que exige biometría en cada uso. El PC reconstruye el mensaje firmado desde su base de datos, la transición `pending → approved → consumed` es atómica y una firma repetida, caducada o de otra solicitud se rechaza (pruebas 3 y 7 de `prueba-fase1.sh`).
@@ -78,10 +94,10 @@ Revisado sin cambios: el secreto del QR tiene 256 bits, se guarda como hash, es 
 ## Riesgos que se mantienen (documentados)
 
 - **Fatiga de aprobación:** alguien frente al PC puede insistir en pedir accesos. Lo mitigan el código de 6 cifras visible en ambas pantallas y que los avisos repetidos se agrupan durante 20 s.
-- **Root en el PC** puede saltarse PAM, como con cualquier método de inicio de sesión.
-- **Revocación de atestaciones:** no se consulta la lista de Google, porque requiere Internet. La atestación prueba el hardware y la app al vincular, no que un móvil siga siendo de fiar después: si se pierde, hay que quitarlo desde el PC. Robar el móvil no basta para aprobar, porque cada aprobación exige la huella.
+- **Root en el PC** puede saltarse PAM y modificar los archivos del programa, como con cualquier método de inicio de sesión. Ningún programa puede impedírselo; la app del PC solo detecta los cambios (`dpkg --verify`).
+- **Revocación de atestaciones:** se consulta al vincular cuando hay Internet. Sin Internet y sin una lista reciente, se vincula igualmente y queda anotado. La atestación prueba el hardware y la app al vincular, no que un móvil siga siendo de fiar después: si se pierde, hay que quitarlo desde el PC. Robar el móvil no basta para aprobar, porque cada aprobación exige la huella.
 - **Móvil comprometido a fondo:** un fallo en el TEE o en la biometría del fabricante queda fuera del alcance de la app. Desbloquear el bootloader para rootear borra las claves, y la atestación rechaza móviles con el bootloader desbloqueado.
-- **Cortafuegos:** si `ufw` está activo, el puerto 47200 se abre para cualquier red a la que se conecte el equipo. El servicio exige TLS y autenticación, pero en redes públicas conviene desactivar el login con el móvil o limitar el puerto a la red de casa.
+- **Cortafuegos:** el puerto solo se abre para direcciones de red local, pero las redes públicas también usan esos rangos. Para limitarlo a tu red, activa las «redes de confianza».
 - **Instalador:** `curl … | bash` ejecuta el script antes de comprobar nada. El script verifica la firma del paquete, pero no la suya propia. La instalación verificada del README sí lo comprueba todo. La primera vez, la clave pública sale del mismo repositorio (ver [firma-actualizaciones.md](firma-actualizaciones.md), «Límites»).
 - **Cadena de suministro antes de firmar:** la firma no protege frente a código malicioso que entre en el código o en una dependencia antes de compilar. Lo mitigan los permisos mínimos del CI, las acciones fijadas por SHA, `cargo audit`, Dependabot y la revisión de cada cambio.
 - **Nombre D-Bus:** el ayudante ocupa `org.ovirt.vdsm.Credentials`, el gestor de credenciales que escucha GNOME. En máquinas virtuales oVirt con su agente instalado habría conflicto; el ayudante lo detecta y no arranca.

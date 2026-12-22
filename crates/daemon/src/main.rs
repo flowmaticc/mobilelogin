@@ -51,6 +51,9 @@ struct Args {
     /// SOLO PRUEBAS: acepta móviles sin atestación de hardware (el simulador).
     #[arg(long)]
     allow_unattested: bool,
+    /// No consultar la lista de revocación de Google al vincular (equipos sin Internet).
+    #[arg(long)]
+    no_revocation_check: bool,
     /// SOLO PRUEBAS: las acciones pedidas desde el móvil (bloquear, cerrar sesión, reiniciar,
     /// apagar) se comprueban y se registran, pero no se ejecutan.
     #[arg(long)]
@@ -74,6 +77,7 @@ struct State {
     advertise: Option<String>,
     allow_unattested: bool,
     simulate_actions: bool,
+    no_revocation_check: bool,
     /// APK incluida en el paquete del PC, si la hay.
     apk: Option<(ApkInfo, PathBuf)>,
     tls_pin: String,
@@ -83,6 +87,8 @@ struct State {
     waiters: Mutex<HashMap<String, oneshot::Sender<Outcome>>>,
     /// Ayudantes conectados que reciben los tokens (para el gestor de credenciales de GNOME).
     token_watchers: Mutex<Vec<mpsc::UnboundedSender<CtlResponse>>>,
+    /// Redes de confianza (vacía: el móvil se acepta en cualquier red).
+    trusted_networks: Mutex<Vec<TrustedNetwork>>,
     /// Retos de acciones pedidas desde los móviles, por identificador (un solo uso).
     actions: Mutex<HashMap<String, ActionChallenge>>,
     next_conn: AtomicU64,
@@ -178,7 +184,10 @@ fn pair_device(
             st.apk.as_ref().and_then(|(i, _)| i.signer_sha256.as_deref()),
             st.allow_unattested,
         )?;
-        attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?, &signers)?
+        let summary = attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?, &signers)?;
+        let mut serials = attest::chain_serials(auth_chain.map(|v| v.as_slice()).unwrap_or(&[]))?;
+        serials.extend(attest::chain_serials(conn_chain.map(|v| v.as_slice()).unwrap_or(&[]))?);
+        format!("{summary}{}", check_revocation(st, &serials)?)
     };
 
     let db = st.db.lock_ok();
@@ -188,6 +197,52 @@ fn pair_device(
     db::insert_device(&db, &id, name, &user, auth_pub, conn_pub, &att)?;
     db::audit(&db, "device_paired", Some(&user), Some(&id), None, &format!("{name}; atestación: {att}"))?;
     Ok((id, user))
+}
+
+/// Lista de estado de atestación de Google (certificados revocados).
+const REVOCATION_URL: &str = "https://android.googleapis.com/attestation/status";
+/// Sin Internet, una lista guardada sirve como mucho este tiempo.
+const REVOCATION_MAX_AGE: i64 = 7 * 86_400;
+
+/// Comprueba la revocación de los certificados de atestación al vincular. Sin Internet no
+/// bloquea: usa la última lista guardada (hasta 7 días) o, si no hay, vincula igualmente y lo
+/// anota. Nada de esto interviene en el inicio de sesión ni en la contraseña.
+/// Devuelve el texto que se añade al resumen de la atestación.
+fn check_revocation(st: &State, serials: &[String]) -> Result<String> {
+    if st.no_revocation_check {
+        return Ok("; revocación no comprobada (desactivada)".into());
+    }
+    let fresh = std::process::Command::new("curl")
+        .args(["-fsS", "--max-time", "5", "--max-filesize", "10000000", "--proto", "=https", REVOCATION_URL])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .filter(|j| attest::revoked(j, &[]).is_ok());
+    let db = st.db.lock_ok();
+    let (list, when) = match fresh {
+        Some(j) => {
+            db::meta_set(&db, "revocation_list", &j)?;
+            db::meta_set(&db, "revocation_ts", &now().to_string())?;
+            (Some(j), now())
+        }
+        None => {
+            let ts = db::meta_get(&db, "revocation_ts")?.and_then(|t| t.parse::<i64>().ok()).unwrap_or(0);
+            let list = db::meta_get(&db, "revocation_list")?.filter(|_| now() - ts <= REVOCATION_MAX_AGE);
+            (list, ts)
+        }
+    };
+    drop(db);
+    match list {
+        Some(j) => {
+            if let Some(why) = attest::revoked(&j, serials)? {
+                bail!("Google ha revocado la atestación de este móvil ({why}); no se vincula");
+            }
+            let days = (now() - when) / 86_400;
+            Ok(if days == 0 { "; revocación comprobada".into() } else { format!("; revocación comprobada (lista de hace {days} días)") })
+        }
+        None => Ok("; revocación no comprobada (sin Internet)".into()),
+    }
 }
 
 /// Lee la APK que trae el paquete y comprueba que su SHA-256 coincide con apk.json.
@@ -900,6 +955,39 @@ fn user_name(uid: u32) -> Option<String> {
     name.to_str().ok().map(str::to_string)
 }
 
+/// Red actual: MAC de la puerta de enlace por defecto (IPv4), leída de /proc (sin netlink,
+/// que el aislamiento del servicio no permite). None si no hay ruta o el router no está en
+/// la tabla ARP.
+fn current_network() -> Option<String> {
+    let route = std::fs::read_to_string("/proc/net/route").ok()?;
+    let (iface, gw) = route.lines().skip(1).find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        let flags = u32::from_str_radix(f.get(3)?, 16).ok()?;
+        // Destino 0.0.0.0 con puerta de enlace (RTF_GATEWAY = 0x2).
+        (f.get(1)? == &"00000000" && flags & 0x2 != 0).then(|| {
+            let g = u32::from_str_radix(f[2], 16).ok()?;
+            Some((f[0].to_string(), std::net::Ipv4Addr::from(g.to_le_bytes())))
+        })?
+    })?;
+    let arp = std::fs::read_to_string("/proc/net/arp").ok()?;
+    arp.lines().skip(1).find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        (f.len() >= 6 && f[0] == gw.to_string() && f[5] == iface && f[3] != "00:00:00:00:00:00")
+            .then(|| f[3].to_lowercase())
+    })
+}
+
+/// ¿Se acepta ahora al móvil? Sin redes de confianza, siempre.
+fn network_allowed(st: &State) -> bool {
+    let trusted = st.trusted_networks.lock_ok();
+    trusted.is_empty() || current_network().is_some_and(|n| trusted.iter().any(|t| t.id == n))
+}
+
+fn save_networks(st: &State, list: &[TrustedNetwork]) -> Result<()> {
+    let db = st.db.lock_ok();
+    db::meta_set(&db, "trusted_networks", &serde_json::to_string(list)?)
+}
+
 /// Máximo de conexiones simultáneas de móviles.
 const MAX_PHONE_CONNS: usize = 128;
 
@@ -1042,6 +1130,37 @@ async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
         (CtlRequest::Notify { .. } | CtlRequest::Redeem { .. } | CtlRequest::Cancel { .. } | CtlRequest::WatchTokens, Some(_)) => {
             denied()
         }
+        (CtlRequest::Networks, _) => Ok(CtlResponse::Networks {
+            current: current_network(),
+            trusted: st.trusted_networks.lock_ok().clone(),
+        }),
+        (CtlRequest::TrustNetwork { label }, None) => (|| {
+            let id = current_network().ok_or_else(|| anyhow!("no se reconoce la red actual (sin router o sin conexión)"))?;
+            let label: String = label.chars().filter(|c| !c.is_control()).take(64).collect();
+            let list = {
+                let mut t = st.trusted_networks.lock_ok();
+                if !t.iter().any(|n| n.id == id) {
+                    t.push(TrustedNetwork { id: id.clone(), label: label.clone(), added_at: now() });
+                }
+                t.clone()
+            };
+            save_networks(&st, &list)?;
+            db::audit(&st.db.lock_ok(), "network_trusted", None, None, None, &format!("{label} ({id})"))?;
+            Ok(CtlResponse::Networks { current: Some(id), trusted: list })
+        })(),
+        (CtlRequest::UntrustNetwork { id }, None) => (|| {
+            let list = {
+                let mut t = st.trusted_networks.lock_ok();
+                let before = t.len();
+                t.retain(|n| n.id != id);
+                ensure!(t.len() < before, "esa red no estaba en la lista");
+                t.clone()
+            };
+            save_networks(&st, &list)?;
+            db::audit(&st.db.lock_ok(), "network_untrusted", None, None, None, &id)?;
+            Ok(CtlResponse::Networks { current: current_network(), trusted: list })
+        })(),
+        (CtlRequest::TrustNetwork { .. } | CtlRequest::UntrustNetwork { .. }, Some(_)) => denied(),
         (CtlRequest::Info, _) => Ok(CtlResponse::Info {
             host_id: st.host_id.clone(),
             host_name: st.host_name.clone(),
@@ -1110,6 +1229,9 @@ async fn main() -> Result<()> {
     std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(sock_mode))?;
     let tcp = TcpListener::bind(args.listen).await.with_context(|| format!("no se pudo escuchar en {}", args.listen))?;
 
+    let trusted_networks: Vec<TrustedNetwork> = db::meta_get(&conn, "trusted_networks")?
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default();
     let st = Arc::new(State {
         db: Mutex::new(conn),
         host_id,
@@ -1118,12 +1240,14 @@ async fn main() -> Result<()> {
         advertise: args.advertise.clone(),
         allow_unattested: args.allow_unattested,
         simulate_actions: args.simulate_actions,
+        no_revocation_check: args.no_revocation_check,
         apk: load_apk(&args.apk_dir),
         tls_pin,
         phones: Mutex::new(HashMap::new()),
         waiters: Mutex::new(HashMap::new()),
         token_watchers: Mutex::new(Vec::new()),
         actions: Mutex::new(HashMap::new()),
+        trusted_networks: Mutex::new(trusted_networks),
         next_conn: AtomicU64::new(1),
         my_uid,
     });
@@ -1149,6 +1273,10 @@ async fn main() -> Result<()> {
         loop {
             match tcp.accept().await {
                 Ok((s, peer)) => {
+                    if !network_allowed(&st_tcp) {
+                        log_limited(&format!("móvil {peer}: el PC no está en una red de confianza; se descarta"));
+                        continue;
+                    }
                     let Ok(slot) = phone_slots.clone().try_acquire_owned() else {
                         log_limited(&format!("demasiadas conexiones de móviles; se descarta {peer}"));
                         continue; // se cierra al soltarla

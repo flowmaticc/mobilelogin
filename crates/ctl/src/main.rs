@@ -65,6 +65,19 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Red actual y redes de confianza (donde el PC atiende al móvil).
+    Networks {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Añade la red actual a las de confianza (root). Desde entonces el PC solo atiende al
+    /// móvil en las redes de confianza.
+    TrustNetwork {
+        #[arg(long, default_value = "Red de casa")]
+        label: String,
+    },
+    /// Quita una red de confianza (root). Sin ninguna, el móvil se atiende en cualquier red.
+    UntrustNetwork { id: String },
     /// Muestra los últimos registros de auditoría.
     Audit {
         #[arg(long, default_value_t = 20)]
@@ -75,6 +88,31 @@ enum Cmd {
 }
 
 type Conn = Framed<UnixStream, LinesCodec>;
+
+fn print_networks(r: CtlResponse, json: bool) -> Result<()> {
+    match r {
+        CtlResponse::Networks { current, trusted } => {
+            if json {
+                println!("{}", serde_json::json!({"current": current, "trusted": trusted}));
+                return Ok(());
+            }
+            let ok = trusted.is_empty() || current.as_ref().is_some_and(|c| trusted.iter().any(|t| &t.id == c));
+            println!("Red actual: {}", current.as_deref().unwrap_or("desconocida"));
+            if trusted.is_empty() {
+                println!("Sin redes de confianza: el móvil se atiende en cualquier red.");
+            } else {
+                println!("Redes de confianza:");
+                for t in &trusted {
+                    println!("  {}  {}", t.id, t.label);
+                }
+                println!("{}", if ok { "Ahora se atiende al móvil." } else { "Ahora NO se atiende al móvil (red no de confianza)." });
+            }
+            Ok(())
+        }
+        CtlResponse::Error { message } => bail!("{message}"),
+        other => bail!("respuesta inesperada: {other:?}"),
+    }
+}
 
 async fn request(conn: &mut Conn, req: &CtlRequest) -> Result<()> {
     conn.send(serde_json::to_string(req)?).await?;
@@ -197,6 +235,18 @@ async fn run(args: Args) -> Result<ExitCode> {
             }
         }
         Cmd::Qr { .. } => unreachable!("se atiende antes de conectar"),
+        Cmd::Networks { json } => {
+            request(&mut conn, &CtlRequest::Networks).await?;
+            print_networks(response(&mut conn).await?, json)?;
+        }
+        Cmd::TrustNetwork { label } => {
+            request(&mut conn, &CtlRequest::TrustNetwork { label }).await?;
+            print_networks(response(&mut conn).await?, false)?;
+        }
+        Cmd::UntrustNetwork { id } => {
+            request(&mut conn, &CtlRequest::UntrustNetwork { id }).await?;
+            print_networks(response(&mut conn).await?, false)?;
+        }
         Cmd::Info { json } => {
             request(&mut conn, &CtlRequest::Info).await?;
             if let CtlResponse::Info { host_id, host_name, tls_pin, port } = response(&mut conn).await? {

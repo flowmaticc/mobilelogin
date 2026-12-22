@@ -476,6 +476,21 @@ pub enum CtlRequest {
     Cancel { user: String },
     /// Conexión permanente que recibe los tokens emitidos (ayudante de D-Bus).
     WatchTokens,
+    /// Red actual y redes de confianza (cualquiera puede verlas).
+    Networks,
+    /// Añade la red actual a las de confianza (root).
+    TrustNetwork { label: String },
+    /// Quita una red de confianza (root).
+    UntrustNetwork { id: String },
+}
+
+/// Red en la que el servicio acepta al móvil. Se identifica por la MAC de la puerta de
+/// enlace (el router): otra red con el mismo rango de direcciones no cuenta.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrustedNetwork {
+    pub id: String,
+    pub label: String,
+    pub added_at: i64,
 }
 
 /// Servicio → herramienta de administración.
@@ -493,6 +508,9 @@ pub enum CtlResponse {
     Cancelled { count: usize },
     /// Token de un solo uso emitido tras una aprobación sin bloqueo.
     Token { token: String, user: String },
+    /// Red actual (MAC del router, si se sabe) y redes de confianza. Sin redes de confianza,
+    /// el móvil se acepta en cualquier red.
+    Networks { current: Option<String>, trusted: Vec<TrustedNetwork> },
     Error { message: String },
 }
 
