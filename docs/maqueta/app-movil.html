@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<!-- Maqueta del rediseño de la app móvil. Datos inventados; no es código de la app. -->
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MobileLogin móvil: maqueta del rediseño</title>
+<style>body{margin:0}button:focus-visible{outline:3px solid #fff;outline-offset:2px}body{background:#1f1d1f;display:flex;justify-content:center;padding:12px 0}</style></head>
+<body><div id="app"></div><template id="tpl"><div style="width:390px;height:844px;position:relative;overflow:hidden;background:#302d2f;color:#eeeaec;font-family:Ubuntu,system-ui,sans-serif;display:flex;flex-direction:column">
+<div style="display:flex;align-items:center;gap:10px;padding:14px 16px;background:#2a272a;border-bottom:1px solid #4f4a4e">
+  <span style="width:34px;height:34px;border-radius:10px;background:#b04318;color:#fff;display:grid;place-items:center"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11a7 7 0 0 1 14 0v2M8.5 19c1-2 1.5-4 1.5-8a2 2 0 0 1 4 0c0 4-.5 7-2 10M5 15c.3-1.3.5-2.6.5-4M17 17c.3-1.5.5-3.5.5-6"></path></svg></span>
+  <div style="flex:1"><div style="font-weight:800;font-size:15px">MobileLogin</div><div style="font-size:12px;color:#bab4b8">{{subtitle}}</div></div>
+</div>
+<div style="flex:1;min-height:0;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px">
+
+<sc-if value="{{isHome}}" hint-placeholder-val="{{true}}">
+  <div style="display:flex;gap:12px;align-items:center;padding:16px;border-radius:14px;border:1px solid #4f4a4e;background:{{statusBg}}">
+    <div style="flex:1"><h1 style="margin:0;font-size:19px">{{statusTitle}}</h1><div style="color:#c3bdc1;font-size:13px;line-height:1.45">{{statusText}}</div></div>
+    <sc-if value="{{offline}}" hint-placeholder-val="{{false}}"><button style="min-height:48px;border-radius:10px;border:1px solid #4f4a4e;background:#484447;color:#fff;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px" onClick="{{retry}}">Reintentar</button></sc-if>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+    <div style="padding:12px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px"><div style="font-size:12px;color:#c3bdc1">PC conectados</div><div style="font-size:24px;font-weight:800">{{connected}}</div></div>
+    <div style="padding:12px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px"><div style="font-size:12px;color:#c3bdc1">Por aprobar</div><div style="font-size:24px;font-weight:800">{{pendingCount}}</div></div>
+    <div style="padding:12px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px"><div style="font-size:12px;color:#c3bdc1">Red</div><div style="font-size:16px;font-weight:800;line-height:30px">{{net}}</div></div>
+  </div>
+  <sc-if value="{{hasPending}}" hint-placeholder-val="{{false}}">
+    <button style="min-height:52px;border-radius:12px;border:1px solid #b04318;background:#b04318;color:#fff;font:700 16px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px;display:flex;align-items:center;justify-content:center;gap:10px" onClick="{{openReq}}">Ver solicitud pendiente</button>
+  </sc-if>
+  <h2 style="margin:6px 0 0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#bab4b8">Actividad reciente</h2>
+  <sc-for list="{{recent}}" as="e" hint-placeholder-count="3">
+    <div style="display:flex;align-items:center;gap:12px;padding:14px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px"><span style="width:10px;height:10px;border-radius:50%;background:{{e.color}}"></span><div style="flex:1"><div style="font-weight:600;font-size:14px">{{e.title}}</div><div style="color:#c3bdc1;font-size:13px;line-height:1.45">{{e.sub}}</div></div></div>
+  </sc-for>
+  <div style="margin-top:8px;padding:12px;border:1px dashed #8a8388;border-radius:14px;display:flex;flex-direction:column;gap:10px">
+    <div style="color:#c3bdc1;font-size:13px;line-height:1.45">Controles de la demo</div>
+    <button style="min-height:48px;border-radius:10px;border:1px solid #4f4a4e;background:#484447;color:#fff;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px" onClick="{{simulate}}">Simular solicitud de sudo</button>
+    <button style="min-height:48px;border-radius:10px;border:1px solid #4f4a4e;background:#484447;color:#fff;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px" onClick="{{simulateTwo}}">Simular dos solicitudes a la vez</button>
+    <button style="min-height:48px;border-radius:10px;border:1px solid #4f4a4e;background:#484447;color:#fff;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px" onClick="{{toggleNet}}">{{netToggle}}</button>
+  </div>
+</sc-if>
+
+<sc-if value="{{isPcs}}" hint-placeholder-val="{{false}}">
+  <sc-for list="{{pcs}}" as="p" hint-placeholder-count="2">
+    <button style="display:flex;align-items:center;gap:12px;padding:14px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px;color:inherit;font:inherit;text-align:left;cursor:pointer;width:100%" onClick="{{p.open}}">
+      <span style="width:40px;height:40px;flex-shrink:0;border-radius:12px;display:grid;place-items:center;color:#f2ab8c;background:rgba(226,96,47,.2)"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg></span><span style="flex:1"><span style="display:block;font-weight:700">{{p.title}}</span><sc-if value="{{p.hasAlias}}" hint-placeholder-val="{{false}}"><span style="display:block;font-size:12px;color:#c3bdc1">Equipo: {{p.name}}</span></sc-if><span style="display:block;color:#c3bdc1;font-size:13px;line-height:1.45">{{p.sites}}</span></span>
+      <span style="font-size:12px;font-weight:700;color:{{p.color}}">{{p.state}}</span>
+    </button>
+  </sc-for>
+  <sc-if value="{{noPcs}}" hint-placeholder-val="{{false}}"><div style="color:#c3bdc1;font-size:13px;line-height:1.45">Todavía no hay ningún PC vinculado.</div></sc-if>
+  <button style="min-height:52px;border-radius:12px;border:1px solid #b04318;background:#b04318;color:#fff;font:700 16px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px;display:flex;align-items:center;justify-content:center;gap:10px" onClick="{{startAdd}}">Vincular un PC</button>
+</sc-if>
+
+<sc-if value="{{isAct}}" hint-placeholder-val="{{false}}">
+  <div style="display:flex;gap:6px;flex-wrap:wrap">
+    <sc-for list="{{filters}}" as="f" hint-placeholder-count="4">
+      <button aria-pressed="{{f.on}}" style="min-height:44px;padding:0 14px;border-radius:99px;border:1px solid #4f4a4e;background:{{f.bg}};color:#fff;font:600 13px Ubuntu,system-ui,sans-serif;cursor:pointer" onClick="{{f.pick}}">{{f.label}}</button>
+    </sc-for>
+  </div>
+  <sc-for list="{{events}}" as="e" hint-placeholder-count="4">
+    <div style="display:flex;align-items:center;gap:12px;padding:14px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px"><span style="width:10px;height:10px;border-radius:50%;background:{{e.color}}"></span><div style="flex:1"><div style="font-weight:600;font-size:14px">{{e.title}}</div><div style="color:#c3bdc1;font-size:13px;line-height:1.45">{{e.sub}}</div></div></div>
+  </sc-for>
+</sc-if>
+
+<sc-if value="{{isSet}}" hint-placeholder-val="{{false}}">
+  <h2 style="margin:6px 0 0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#bab4b8">Para recibir avisos</h2>
+  <div style="display:flex;align-items:center;gap:12px;padding:14px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px"><span style="width:40px;height:40px;flex-shrink:0;border-radius:12px;display:grid;place-items:center;color:#8fd9b4;background:rgba(104,195,154,.2)"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"></path></svg></span><div style="flex:1"><b>Huella registrada</b><div style="color:#c3bdc1;font-size:13px;line-height:1.45">Necesaria para aprobar</div></div></div>
+  <div style="display:flex;align-items:center;gap:12px;padding:14px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px"><span style="width:40px;height:40px;flex-shrink:0;border-radius:12px;display:grid;place-items:center;color:#8fd9b4;background:rgba(104,195,154,.2)"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"></path></svg></span><div style="flex:1"><b>Notificaciones</b><div style="color:#c3bdc1;font-size:13px;line-height:1.45">Permitidas</div></div></div>
+  <div style="display:flex;align-items:center;gap:12px;padding:14px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px"><span style="width:40px;height:40px;flex-shrink:0;border-radius:12px;display:grid;place-items:center;color:#f0c274;background:rgba(229,167,77,.22)"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"></path><path d="M12 10v5M12 18h.01"></path></svg></span><div style="flex:1"><b>Batería</b><div style="color:#c3bdc1;font-size:13px;line-height:1.45">{{battery}}</div></div><button style="min-height:48px;border-radius:10px;border:1px solid #4f4a4e;background:#484447;color:#fff;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px" onClick="{{fixBattery}}">{{batteryBtn}}</button></div>
+  <h2 style="margin:6px 0 0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#bab4b8">Si no conecta</h2>
+  <div style="padding:14px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px;color:#c3bdc1;font-size:13px;line-height:1.45">1. Móvil y PC en la misma red.<br>2. Sin VPN, o MobileLogin como excepción.<br>3. Servicio en marcha en el PC.</div>
+  <h2 style="margin:6px 0 0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#bab4b8">Actualización</h2>
+  <div style="display:flex;align-items:center;gap:12px;padding:14px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px"><div style="flex:1"><b>{{version}}</b><div style="color:#c3bdc1;font-size:13px;line-height:1.45">{{updateText}}</div></div><button style="min-height:48px;border-radius:10px;border:1px solid #4f4a4e;background:#484447;color:#fff;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px" onClick="{{update}}">{{updateBtn}}</button></div>
+  <div style="font-size:12px;color:#c3bdc1;line-height:1.45">Primero se pide a tu PC. Si no responde, se descarga de GitHub solo cuando tú lo pulsas. Si la app falla, puedes bajar la APK con el navegador.</div>
+</sc-if>
+</div>
+
+<nav aria-label="Secciones" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:#2a272a;border-top:1px solid #4f4a4e">
+  <sc-for list="{{tabs}}" as="t" hint-placeholder-count="4">
+    <button style="min-height:58px;border:0;border-top:3px solid {{t.line}};background:transparent;color:{{t.color}};font:700 13px Ubuntu,system-ui,sans-serif;cursor:pointer" onClick="{{t.pick}}">{{t.label}}</button>
+  </sc-for>
+</nav>
+
+<sc-if value="{{isReq}}" hint-placeholder-val="{{false}}">
+  <div style="position:absolute;inset:0;background:#302d2f;display:flex;flex-direction:column;gap:14px;padding:24px 20px;box-sizing:border-box;overflow:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:13px;font-weight:700;color:#f0c274">{{queue}}</span><button style="min-height:48px;border:0;background:transparent;color:#f2ab8c;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer" onClick="{{close}}">Ahora no</button></div>
+    <h1 style="margin:0;font-size:26px">¿Aprobar este acceso?</h1>
+    <div style="padding:16px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px;display:flex;flex-direction:column;gap:10px">
+      <div style="font-size:18px;font-weight:800">{{req.what}}</div>
+      <div style="color:#c3bdc1;font-size:13px;line-height:1.45;font-size:14px">Usuario <b style="color:#fff">{{req.user}}</b> en <b style="color:#fff">{{req.title}}</b><br>Equipo real: <b style="color:#fff">{{req.host}}</b><br>Desde: {{req.origin}}</div>
+      <div style="color:#c3bdc1;font-size:13px;line-height:1.45;color:#f0c274">Aprobarlo da permisos de administrador.</div>
+    </div>
+    <div style="text-align:center"><div style="font:800 46px ui-monospace,monospace;letter-spacing:4px">{{req.code}}</div><div style="color:#c3bdc1;font-size:13px;line-height:1.45">Debe coincidir con el código del PC · caduca en {{left}} s</div></div>
+    <div style="margin-top:auto;display:flex;flex-direction:column;gap:10px">
+      <button style="min-height:52px;border-radius:12px;border:1px solid #b04318;background:#b04318;color:#fff;font:700 16px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px;display:flex;align-items:center;justify-content:center;gap:10px" onClick="{{askFp}}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11a7 7 0 0 1 14 0v2M8.5 19c1-2 1.5-4 1.5-8a2 2 0 0 1 4 0c0 4-.5 7-2 10M5 15c.3-1.3.5-2.6.5-4M17 17c.3-1.5.5-3.5.5-6"></path></svg> Aprobar con huella</button>
+      <button style="min-height:48px;border-radius:10px;border:1px solid #4f4a4e;background:#484447;color:#fff;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px" onClick="{{deny}}">Rechazar</button>
+      <button style="min-height:48px;border:0;background:transparent;color:#f2ab8c;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer" onClick="{{notMe}}">No he sido yo</button>
+    </div>
+  </div>
+</sc-if>
+
+<sc-if value="{{isFp}}" hint-placeholder-val="{{false}}">
+  <div style="position:absolute;inset:0;background:rgba(0,0,0,.65);display:flex;align-items:flex-end">
+    <div role="dialog" aria-label="Huella" style="width:100%;box-sizing:border-box;padding:24px 20px;background:#3b383b;border-radius:22px 22px 0 0;text-align:center;display:flex;flex-direction:column;gap:10px">
+      <h2 style="margin:0;font-size:19px">{{fpTitle}}</h2>
+      <div style="color:#c3bdc1;font-size:13px;line-height:1.45">Toca el sensor. Cancelar no rechaza la solicitud.</div>
+      <button aria-label="Poner la huella" style="align-self:center;width:92px;height:92px;border-radius:50%;border:2px solid #e2602f;background:rgba(226,96,47,.18);color:#f2ab8c;cursor:pointer;display:grid;place-items:center" onClick="{{fpOk}}"><svg aria-hidden="true" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11a7 7 0 0 1 14 0v2M8.5 19c1-2 1.5-4 1.5-8a2 2 0 0 1 4 0c0 4-.5 7-2 10M5 15c.3-1.3.5-2.6.5-4M17 17c.3-1.5.5-3.5.5-6"></path></svg></button>
+      <button style="min-height:48px;border:0;background:transparent;color:#f2ab8c;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer" onClick="{{fpCancel}}">Cancelar</button>
+    </div>
+  </div>
+</sc-if>
+
+<sc-if value="{{isResult}}" hint-placeholder-val="{{false}}">
+  <div style="position:absolute;inset:0;background:#302d2f;display:flex;flex-direction:column;gap:14px;padding:24px 20px;box-sizing:border-box;overflow:auto;justify-content:center;text-align:center;align-items:center">
+    <span style="width:96px;height:96px;border-radius:50%;display:grid;place-items:center;border:3px solid {{resColor}};color:{{resColor}};font-size:34px;font-weight:800">{{resMark}}</span>
+    <h1 aria-live="polite" style="margin:0;font-size:24px">{{resTitle}}</h1>
+    <div style="color:#c3bdc1;font-size:13px;line-height:1.45;font-size:14px">{{resText}}</div>
+    <sc-if value="{{resDone}}" hint-placeholder-val="{{true}}"><button style="min-height:52px;border-radius:12px;border:1px solid #b04318;background:#b04318;color:#fff;font:700 16px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px;display:flex;align-items:center;justify-content:center;gap:10px;align-self:stretch" onClick="{{next}}">{{nextLabel}}</button></sc-if>
+  </div>
+</sc-if>
+
+<sc-if value="{{isPc}}" hint-placeholder-val="{{false}}">
+  <div style="position:absolute;inset:0;background:#302d2f;display:flex;flex-direction:column;gap:14px;padding:24px 20px;box-sizing:border-box;overflow:auto">
+    <button style="min-height:48px;border:0;background:transparent;color:#f2ab8c;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;align-self:flex-start;display:flex;align-items:center;gap:6px" onClick="{{close}}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg> Mis PC</button>
+    <div><h1 style="margin:0;font-size:25px">{{pc.title}}</h1><div style="font-size:13px;color:#c3bdc1">Equipo: {{pc.name}}</div><div style="color:#c3bdc1;font-size:13px;line-height:1.45">{{pc.state}} · usuario ana</div></div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <label for="alias" style="font-size:13px;font-weight:700">Alias (solo en este móvil)</label>
+      <div style="display:flex;gap:8px"><input id="alias" maxlength="24" value="{{aliasDraft}}" onChange="{{typeAlias}}" placeholder="Por ejemplo, PC del salón" style="flex:1;min-width:0;min-height:48px;box-sizing:border-box;padding:0 12px;border-radius:10px;border:1px solid #8a8388;background:#2a272a;color:#fff;font:15px Ubuntu,system-ui,sans-serif"><button style="min-height:48px;border-radius:10px;border:1px solid #4f4a4e;background:#484447;color:#fff;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px" onClick="{{saveAlias}}">Guardar</button></div>
+      <div aria-live="polite" style="font-size:13px;color:#f0c274">{{aliasMsg}}</div>
+    </div>
+    <h2 style="margin:6px 0 0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#bab4b8">Dónde se usa (se cambia en el PC)</h2>
+    <div style="padding:14px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px;color:#c3bdc1;font-size:13px;line-height:1.45">{{pc.detail}}</div>
+    <h2 style="margin:6px 0 0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#bab4b8">Acciones, con huella</h2>
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
+      <sc-for list="{{actions}}" as="a" hint-placeholder-count="4"><button style="min-height:48px;border-radius:10px;border:1px solid #4f4a4e;background:#484447;color:#fff;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px" onClick="{{a.run}}">{{a.label}}</button></sc-for>
+    </div>
+    <button style="min-height:48px;border-radius:10px;border:1px solid #4f4a4e;background:#484447;color:#fff;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px" onClick="{{test}}">Probar ahora: enviar una solicitud</button>
+    <sc-if value="{{confirmRemove}}" hint-placeholder-val="{{false}}">
+      <div style="padding:14px;border-radius:14px;border:1px solid #ee7a7a;display:flex;flex-direction:column;gap:10px">
+        <b>¿Quitar este PC?</b><div style="color:#c3bdc1;font-size:13px;line-height:1.45">Si ese PC exige «Contraseña y móvil» y este es tu único móvil, perderás sudo y las ventanas de administrador. Puedes hacerlo igualmente.</div>
+        <button style="min-height:48px;border-radius:10px;border:1px solid #4f4a4e;background:#484447;color:#fff;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px;border-color:#ee7a7a" onClick="{{remove}}">Lo entiendo, quitar</button>
+        <button style="min-height:48px;border:0;background:transparent;color:#f2ab8c;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer" onClick="{{cancelRemove}}">Cancelar</button>
+      </div>
+    </sc-if>
+    <button style="min-height:48px;border:0;background:transparent;color:#f2ab8c;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;margin-top:auto;color:#ffaaaa" onClick="{{askRemove}}">Quitar este PC</button>
+  </div>
+</sc-if>
+
+<sc-if value="{{isAdd}}" hint-placeholder-val="{{false}}">
+  <div style="position:absolute;inset:0;background:#302d2f;display:flex;flex-direction:column;gap:14px;padding:24px 20px;box-sizing:border-box;overflow:auto">
+    <button style="min-height:48px;border:0;background:transparent;color:#f2ab8c;font:600 15px Ubuntu,system-ui,sans-serif;cursor:pointer;align-self:flex-start" onClick="{{close}}">Cancelar</button>
+    <div style="color:#c3bdc1;font-size:13px;line-height:1.45">Paso {{addStep}} de 3</div>
+    <h1 style="margin:0;font-size:25px">{{addTitle}}</h1>
+    <div style="color:#c3bdc1;font-size:13px;line-height:1.45;font-size:15px">{{addText}}</div>
+    <sc-if value="{{showCode}}" hint-placeholder-val="{{false}}"><div style="text-align:center;padding:20px;background:#3b383b;border:1px solid #4f4a4e;border-radius:14px;font:800 40px ui-monospace,monospace;letter-spacing:4px">714 209</div></sc-if>
+    <button style="min-height:52px;border-radius:12px;border:1px solid #b04318;background:#b04318;color:#fff;font:700 16px Ubuntu,system-ui,sans-serif;cursor:pointer;padding:0 16px;display:flex;align-items:center;justify-content:center;gap:10px;margin-top:auto" onClick="{{addNext}}">{{addBtn}}</button>
+  </div>
+</sc-if>
+</div></template>
+<script>
+const tpl=document.getElementById('tpl'), root=document.getElementById('app');
+const get=(sc,path)=>path.trim().split('.').reduce((o,k)=>o==null?o:o[k],sc);
+const fill=(t,sc)=>t.replace(/\{\{([^}]*)\}\}/g,(_,p)=>get(sc,p)??'');
+function walk(n,sc,out){
+  if(n.nodeType===3) return out.append(fill(n.textContent,sc));
+  if(n.nodeType!==1) return;
+  const tag=n.localName, hole=a=>get(sc,(n.getAttribute(a)||'').replace(/[{}]/g,''));
+  if(tag==='sc-if'){ if(hole('value')) n.childNodes.forEach(c=>walk(c,sc,out)); return; }
+  if(tag==='sc-for'){ (hole('list')||[]).forEach(it=>n.childNodes.forEach(c=>walk(c,{...sc,[n.getAttribute('as')]:it},out))); return; }
+  const el=n.cloneNode(false);
+  for(const {name,value} of [...n.attributes]){
+    if(name.startsWith('on')){ el.removeAttribute(name); const f=get(sc,value.replace(/[{}]/g,''));
+      if(f) el.addEventListener(name==='onchange'?'input':name.slice(2),f); }
+    else if(value.includes('{{')) el.setAttribute(name,fill(value,sc));
+  }
+  n.childNodes.forEach(c=>walk(c,sc,el)); out.append(el);
+}
+class DCLogic{ setState(o){ Object.assign(this.state, typeof o==='function'?o(this.state):o); render(); } }
+class Component extends DCLogic {
+  state = { tab:'home', view:null, filter:'all', reqs:[], offline:false, sel:0, left:30, res:null, fp:null, add:1, confirm:false, battery:false, up:0, gh:false, src:'pc', draft:null, aliasMsg:'',
+    pcs:[{id:0,name:'sobremesa',sites:'Inicio de sesión · sudo',detail:'Inicio y bloqueo: móvil o contraseña. sudo: contraseña y móvil.'},
+         {id:1,name:'portátil',alias:'Trabajo',sites:'Inicio de sesión',detail:'Inicio y bloqueo: móvil o contraseña. sudo: solo contraseña.'}],
+    events:[{k:'acc',title:'Acceso aprobado',sub:'sobremesa · hace 12 min',color:'#68c39a'},
+            {k:'seg',title:'Conexión rechazada de un móvil no autorizado',sub:'sobremesa · hace 2 h',color:'#ee7a7a'},
+            {k:'act',title:'Pantalla bloqueada desde el móvil',sub:'portátil · ayer',color:'#e5a74d'}] };
+  componentDidMount(){ this.t = setInterval(()=>{ const s=this.state; if(!s.reqs.length) return;
+      if(s.left>1) return this.setState({left:s.left-1});
+      this.log('acc','Solicitud caducada sin respuesta','#e5a74d');
+      this.setState({reqs:s.reqs.slice(1),left:30,view:(s.view==='req'||(s.view==='fp'&&s.fp.kind==='req'))?null:s.view}); },1000); }
+  componentWillUnmount(){ clearInterval(this.t); clearTimeout(this.w); }
+  label(n){ const p=this.state.pcs.find(x=>x.name===n); return p&&p.alias?p.alias+' ('+n+')':n; }
+  log(k,title,color){ this.setState(s=>({events:[{k,title,color,sub:'ahora'},...s.events]})); }
+  push(n){ if(this.state.offline) return this.setState({view:'result',res:{mark:'!',color:'#e5a74d',title:'El móvil está sin conexión',text:'El PC no puede enviar la solicitud. Recupera la conexión y repite.',done:true}});
+    const a={what:'Comando de administrador (sudo)',user:'ana',host:'sobremesa',origin:'terminal de este PC',code:'482 913'};
+    const b={what:'Ventana de administrador',user:'ana',host:'portátil',origin:'escritorio de ese PC',code:'105 667'};
+    this.setState({reqs:n===2?[a,b]:[a],view:'req',left:30}); }
+  finish(mark,color,title,text){ this.setState({view:'result',res:{mark,color,title,text,done:true}}); }
+  send(ok){ const r=this.state.reqs[0]; if(!r) return this.setState({view:null});
+    this.setState({reqs:this.state.reqs.slice(1),left:30,view:'result',res:{mark:'…',color:'#c3bdc1',title:'Enviando al PC…',text:'Todavía no está confirmado.',done:false}});
+    this.w=setTimeout(()=>{ if(this.state.offline) return this.finish('!','#e5a74d','No llegó al PC','No se ha aprobado nada. Usa la contraseña o reintenta.');
+      this.log('acc', ok?'Acceso aprobado':'Acceso rechazado', ok?'#68c39a':'#ee7a7a');
+      this.finish(ok?'✓':'✕', ok?'#68c39a':'#ee7a7a', ok?'El PC ha aceptado':'Acceso rechazado', r.what+' en '+this.label(r.host)); },900); }
+  renderVals(){
+    const s=this.state, v=s.view, set=(o)=>()=>this.setState(o);
+    const label=n=>{const p=s.pcs.find(x=>x.name===n);return p&&p.alias?p.alias+' ('+n+')':n;};
+    const named=e=>({...e,sub:s.pcs.reduce((t,p)=>p.alias?t.replace(p.name+' ·',label(p.name)+' ·'):t,e.sub)});
+    const pcs=s.pcs.map(p=>({...p,title:p.alias||p.name,hasAlias:!!p.alias,state:s.offline?'Sin conexión':'Conectado',color:s.offline?'#f0c274':'#8fd9b4',open:set({view:'pc',sel:p.id,confirm:false,draft:null,aliasMsg:''})}));
+    const pc=pcs.find(p=>p.id===s.sel)||{};
+    const names={home:'Resumen',pcs:'Mis PC',act:'Actividad',ajustes:'Ajustes'};
+    const tabs=Object.keys(names).map(k=>({label:names[k],color:s.tab===k?'#f2ab8c':'#c3bdc1',line:s.tab===k?'#e2602f':'transparent',pick:set({tab:k,view:null})}));
+    const filters=[['all','Todo'],['acc','Accesos'],['act','Acciones'],['seg','Seguridad']].map(([k,label])=>({label,on:s.filter===k,bg:s.filter===k?'#b04318':'#3b383b',pick:set({filter:k})}));
+    const actions=[['Bloquear','Pantalla bloqueada'],['Cerrar sesión','Sesión cerrada'],['Reiniciar','Reiniciando el equipo'],['Apagar','Apagando el equipo']].map(([label,done])=>({label,
+      run:()=> s.offline?this.finish('!','#e5a74d','Sin conexión','No se ha enviado nada.'):this.setState({view:'fp',fp:{kind:'act',label,done}})}));
+    const res=s.res||{};
+    const add=[['Abre el PC','En el PC, abre «Inicio de sesión con el móvil» y pulsa «Añadir móvil».','Escanear el QR (simulado)'],
+               ['Confirma en el PC','Este código debe aparecer también en el PC. Acéptalo allí para que nadie más pueda vincularse con tu QR.','El PC lo ha aceptado'],
+               ['Vinculado','Falta elegir en el PC dónde usar el móvil, en «Dónde se usa». Hasta entonces no recibirás solicitudes.','Entendido']][s.add-1];
+    return {
+      subtitle:names[s.tab], isHome:s.tab==='home', isPcs:s.tab==='pcs', isAct:s.tab==='act', isSet:s.tab==='ajustes', tabs,
+      offline:s.offline,
+      statusTitle: !s.pcs.length?'Sin ningún PC':s.offline?'No llego a tus PC':'Listo para aprobar',
+      statusText: !s.pcs.length?'Vincula uno en «Mis PC».':s.offline?'Comprueba la red y la VPN.':'Te avisaremos cuando un PC lo pida.',
+      statusBg: s.offline||!s.pcs.length?'rgba(229,167,77,.18)':'rgba(104,195,154,.16)',
+      connected:(s.offline?0:s.pcs.length)+' de '+s.pcs.length, pendingCount:s.reqs.length, hasPending:s.reqs.length>0, net:s.offline?'Datos':'Casa',
+      netToggle:s.offline?'Volver a casa':'Simular que estoy fuera de casa',
+      toggleNet:set({offline:!s.offline}), retry:set({offline:false}),
+      simulate:()=>this.push(1), simulateTwo:()=>this.push(2), openReq:set({view:'req'}),
+      recent:s.events.slice(0,3).map(named), events:s.events.filter(e=>s.filter==='all'||e.k===s.filter).map(named), filters,
+      pcs, noPcs:!pcs.length, pc, actions,
+      aliasDraft:s.draft===null?(pc.alias||''):s.draft, aliasMsg:s.aliasMsg,
+      typeAlias:e=>this.setState({draft:e.target.value,aliasMsg:''}),
+      saveAlias:()=>{ const a=(s.draft===null?(pc.alias||''):s.draft).trim().slice(0,24), l=a.toLowerCase();
+        if(a && s.pcs.some(p=>p.id!==s.sel && (p.name.toLowerCase()===l || (p.alias||'').toLowerCase()===l))) return this.setState({aliasMsg:'Ese nombre ya es de otro PC. Elige otro.'});
+        this.setState({pcs:s.pcs.map(p=>p.id===s.sel?{...p,alias:a}:p),draft:null,aliasMsg:a?'Alias guardado':'Alias quitado'}); },
+      startAdd:set({view:'add',add:1}), close:set({view:null}),
+      isReq:v==='req'||(v==='fp'&&s.fp.kind==='req'), req:s.reqs[0]?{...s.reqs[0],title:(s.pcs.find(p=>p.name===s.reqs[0].host)||{}).alias||s.reqs[0].host}:{}, left:s.left, queue:s.reqs.length>1?'Solicitud 1 de '+s.reqs.length:'Solicitud de acceso',
+      askFp:set({view:'fp',fp:{kind:'req'}}), deny:()=>this.send(false),
+      notMe:()=>{ this.log('seg','Marcaste una solicitud como «No he sido yo»','#ee7a7a'); this.setState({reqs:[],view:'result',res:{mark:'!',color:'#ee7a7a',title:'Rechazado y anotado',text:'Alguien lo ha intentado en tu nombre. Cambia la contraseña del PC y revisa la actividad.',done:true}}); },
+      isFp:v==='fp', fpTitle:s.fp?(s.fp.kind==='req'?'Aprobar acceso':s.fp.label):'',
+      fpOk:()=> s.fp.kind==='req'?this.send(true):(this.log('act',s.fp.done+' desde el móvil','#e5a74d'), this.finish('✓','#68c39a',s.fp.done,label(pc.name))),
+      fpCancel:()=>this.setState({view:s.fp.kind==='req'?'req':'pc'}),
+      isResult:v==='result', resMark:res.mark, resColor:res.color, resTitle:res.title, resText:res.text, resDone:res.done,
+      nextLabel:s.reqs.length?'Ver la siguiente solicitud':'Volver', next:set({view:s.reqs.length?'req':null}),
+      isPc:v==='pc'||(v==='fp'&&s.fp.kind==='act'),
+      test:()=>this.push(1), confirmRemove:s.confirm, askRemove:set({confirm:true}), cancelRemove:set({confirm:false}),
+      remove:()=>this.setState({pcs:s.pcs.filter(p=>p.id!==s.sel),view:null,confirm:false}),
+      isAdd:v==='add', addStep:s.add, addTitle:add[0], addText:add[1], addBtn:add[2], showCode:s.add===2,
+      addNext:()=>{ if(s.add<3) return this.setState({add:s.add+1});
+        const p=s.pcs.some(x=>x.id===2)?s.pcs:[...s.pcs,{id:2,name:'servidor',sites:'Sin activar en el PC',detail:'Todavía en ningún sitio: actívalo en el PC.'}];
+        this.setState({pcs:p,view:null}); },
+      battery:s.battery?'Sin restricciones':'Android puede cortar la conexión', batteryBtn:s.battery?'Hecho':'Permitir', fixBattery:set({battery:true}),
+      version:s.up===2?'Versión 0.4.0':'Versión 0.3.3',
+      updateText:s.up===2?'Al día':s.up===1?(s.src==='gh'?'Descargada de GitHub y firma comprobada. ':'Recibida del PC. ')+'Android pide confirmar. La app se cerrará y volverá a conectar.':!s.offline?'Opcional: tu PC trae la 0.4.0':s.gh?'0.4.0 en GitHub. Usarás datos móviles (unos 5 MB).':'Tu PC no responde. Puedes buscarla en GitHub.',
+      updateBtn:s.up===2?'Hecho':s.up===1?'Confirmar':!s.offline?'Actualizar':s.gh?'Descargar':'Buscar en GitHub',
+      update:()=>{ if(s.up===2) return; if(s.up===1) return this.setState({up:2,gh:false}); if(!s.offline) return this.setState({up:1,src:'pc'}); this.setState(s.gh?{up:1,src:'gh'}:{gh:true}); }
+    };
+  }
+}
+const c=new Component(); c.props=c.props||{};
+function render(){
+  const a=document.activeElement, id=a&&a.id, pos=id?a.selectionStart:null;
+  const tops=[...root.querySelectorAll('*')].map(e=>e.scrollTop);
+  const frag=document.createDocumentFragment(), v=c.renderVals();
+  tpl.content.childNodes.forEach(n=>walk(n,v,frag)); root.replaceChildren(frag);
+  [...root.querySelectorAll('*')].forEach((e,i)=>{ if(tops[i]) e.scrollTop=tops[i]; });
+  if(id){ const e=document.getElementById(id); if(e){ e.focus(); if(pos!=null) e.setSelectionRange(pos,pos); } }
+}
+render(); if(c.componentDidMount) c.componentDidMount();
+</script></body></html>

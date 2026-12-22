@@ -457,8 +457,9 @@ SMS, correo o la simple cercanía (Bluetooth, NFC) no sirven como prueba.
 
 ## 10. Demo del rediseño del móvil
 
-Demo interactiva privada, con datos inventados: https://claude.ai/artifact/BCH5ZKS6y1F1zBAGPoa81Z
-(pulsar **Play**). Sigue el estilo de la app de escritorio.
+Maqueta con datos inventados: [maqueta/app-movil.html](maqueta/app-movil.html) (abrir en el navegador).
+Sigue el estilo de la app de escritorio. Copia privada en línea:
+https://claude.ai/artifact/BCH5ZKS6y1F1zBAGPoa81Z (pulsar **Play**).
 
 - Secciones: Resumen, Mis PC, Actividad y Ajustes.
 - **Por aprobar:** solicitudes que esperan respuesta antes de caducar.
@@ -469,7 +470,7 @@ Demo interactiva privada, con datos inventados: https://claude.ai/artifact/BCH5Z
   «No he sido yo»; aviso al quitar un PC.
 - Requieren cambios en PC o protocolo: origen de la solicitud, sitios de cada PC, código de
   vinculación confirmado en el PC, «Probar ahora» y registro de «No he sido yo».
-- La demo aún no refleja la actualización desde GitHub.
+- En Ajustes muestra la actualización por el PC y, si no responde, desde GitHub.
 
 ## 11. Pendiente y orden sugerido
 
@@ -478,6 +479,13 @@ Demo interactiva privada, con datos inventados: https://claude.ai/artifact/BCH5Z
 3. **Cada aprobación:** A1–A4.
 4. Actualizaciones (apartado 8), U5 y rediseño.
 5. Root protegido, fases 2 y 3, y Bluetooth.
+
+**Limpieza cuando esté todo hecho:**
+
+- Quitar de este documento lo ya implementado.
+- Borrar `docs/propuestas.md`, `docs/maqueta/app-movil.html` y `CLAUDE.md` cuando no quede nada
+  pendiente (el repositorio es público).
+- Borrar las ramas que ya no se usen.
 
 **Releases antiguas (v0.2.6 a v0.3.2):** se quiso borrar sus archivos conservando las releases.
 No se pudo desde la sesión (GitHub devuelve 403). Se hace desde el PC con `gh`:
