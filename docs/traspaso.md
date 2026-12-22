@@ -17,7 +17,7 @@ Rama `claude/laughing-lovelace-axezx5`, subida. Sin PR. **No se ha cambiado cód
 
 ## Pendiente
 
-- Decidir si se corrigen F1, F2 y F3 (propuesto: sí, con una prueba para cada uno). Sin respuesta aún.
+- ~~Corregir F1, F2 y F3~~ hecho, con prueba. Decidir si se corrigen F4–F6 y G1–G8 (`docs/analisis/mobilelogin-gdm.md`; G1 y G2 son lo urgente).
 - Seguir el análisis por lo que corre con privilegios: `packaging/mobilelogin-gdm`,
   `packaging/lib/*` y `crates/daemon`.
 - Probar en GDM, bloqueo, `sudo`, polkit y `sshd` reales (no se ha hecho).

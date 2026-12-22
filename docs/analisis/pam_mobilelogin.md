@@ -13,7 +13,9 @@ Fecha: 2026-12-22. 384 líneas. ✅ justificada · ⚠️ justificada con reparo
 | F5 | Baja | 244, 249 | `memset` de datos secretos antes de liberarlos puede eliminarlo el compilador; usar `explicit_bzero` | No |
 | F6 | Baja | 56 | `isalnum` depende del idioma del proceso anfitrión; con ciertos juegos de caracteres dejaría pasar bytes no ASCII al JSON | No |
 
-**Correcciones propuestas (sin aplicar):** F1, socket no bloqueante o `SO_SNDTIMEO` antes de
+**F1, F2 y F3 corregidos el 2026-12-22** (commit de esta rama), con `scripts/prueba-pam-fallos.sh`: los tres fallan con el código antiguo y pasan con el nuevo. Pendientes: F4–F6.
+
+**Correcciones propuestas:** F1, socket no bloqueante o `SO_SNDTIMEO` antes de
 `connect`; F2, `send(..., MSG_NOSIGNAL)`; F3, devolver `PAM_SERVICE_ERR` ante un modo
 desconocido; F4, reescribir la cabecera; F5, `explicit_bzero`; F6, comparar rangos ASCII.
 
