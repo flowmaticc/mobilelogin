@@ -2,8 +2,10 @@
 package org.mobilelogin.app
 
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -23,6 +25,12 @@ class LinkService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val workers = mutableMapOf<String, Worker>()
     private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private var screenReceiver: BroadcastReceiver? = null
+
+    /** Reintenta ya la conexión con los PC caídos (los conectados no se tocan). */
+    private fun retryDown() {
+        synchronized(workers) { workers.values.filter { !it.connected }.forEach { it.kick(resetWait = true) } }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -54,6 +62,18 @@ class LinkService : Service() {
         runCatching { getSystemService(ConnectivityManager::class.java).registerNetworkCallback(req, cb) }
             .onSuccess { netCallback = cb }
             .onFailure { Hub.note("No se pueden vigilar los cambios de red: ${it.message}") }
+
+        // Abrir la app, encender la pantalla o desbloquear: si algún PC está caído, se reintenta ya en
+        // vez de esperar al siguiente intento (el usuario está a punto de necesitarlo).
+        Hub.retryNow = { retryDown() }
+        val rcv = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) = retryDown()
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching { registerReceiver(rcv, filter) }.onSuccess { screenReceiver = rcv }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -85,6 +105,9 @@ class LinkService : Service() {
     }
 
     override fun onDestroy() {
+        Hub.retryNow = null
+        screenReceiver?.let { runCatching { unregisterReceiver(it) } }
+        screenReceiver = null
         watcher?.let { w -> runCatching { getSystemService(android.net.nsd.NsdManager::class.java).stopServiceDiscovery(w) } }
         watcher = null
         netCallback?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
@@ -248,7 +271,7 @@ class LinkService : Service() {
                     vpnWarned = vpn
                     status(if (vpn) VPN_HINT else "Sin conexión · reintentando")
                     try {
-                        synchronized(wake) { wake.wait(wait) }
+                        synchronized(wake) { wake.wait(wait.coerceAtMost(maxWaitMs())) }
                     } catch (_: InterruptedException) {
                         break
                     }
@@ -256,10 +279,10 @@ class LinkService : Service() {
                         resetWait = false
                         wait = 2000L
                     }
-                    // Con el PC apagado los intentos se espacian hasta 5 min. No hace falta más
-                    // rapidez: cuando el PC arranca se anuncia en la red y el vigía despierta
-                    // la conexión al momento.
-                    wait = (wait * 2).coerceAtMost(5 * 60_000L)
+                    // Los intentos se espacian (2, 4, 8… s) hasta un tope: 5 s con la app a la vista y
+                    // 60 s en segundo plano. Un intento fallido cuesta muy poco con wifi, y si el PC
+                    // se anuncia en la red el vigía mDNS despierta la conexión al momento.
+                    wait = (wait * 2).coerceAtMost(MAX_WAIT_BACKGROUND_MS)
                 }
             }
             main.post { updateOngoing() }
@@ -335,6 +358,14 @@ class LinkService : Service() {
     }
 
     companion object {
+        /** Tope de la espera entre intentos con la app en segundo plano. */
+        private const val MAX_WAIT_BACKGROUND_MS = 60_000L
+
+        /** Tope con la app a la vista: el usuario está mirando y espera conexión. */
+        private const val MAX_WAIT_FOREGROUND_MS = 5_000L
+
+        private fun maxWaitMs(): Long = if (Hub.visible > 0) MAX_WAIT_FOREGROUND_MS else MAX_WAIT_BACKGROUND_MS
+
         /** Máximo que se muestra una solicitud: lo que el PC permite como mucho (5 min). */
         private const val MAX_REQUEST_SECONDS = 300L
 
