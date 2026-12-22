@@ -172,6 +172,12 @@ fn pair_device(
         "nombre de dispositivo no válido"
     );
     ensure!(auth_pub != conn_pub, "las dos claves del móvil deben ser distintas");
+    // Primero lo barato: sin un código de emparejamiento vigente no se hace nada más (ni
+    // atestación ni `curl`), así que quien no lo tiene no puede ocupar el servicio.
+    ensure!(
+        db::pairing_valid(&st.db.lock_ok(), &sha256_hex(secret))?,
+        "código de emparejamiento no válido, ya usado o caducado"
+    );
     let msg = pair_message(&st.host_id, nonce, secret, auth_pub, conn_pub);
     verify(conn_pub, &msg, conn_proof).context("prueba de la clave de conexión no válida")?;
     verify(auth_pub, &msg, auth_proof).context("prueba de la clave de autorización no válida")?;
@@ -291,7 +297,10 @@ fn handle_decision(
     decision: Decision,
     signature: &str,
 ) -> Result<()> {
-    let outcome = {
+    // El `waiter` se retira dentro del mismo bloqueo de la base que la decisión: `authenticate`
+    // hace lo mismo al vencer su plazo, así que o gana la decisión (y recibe el resultado) o
+    // gana el vencimiento (y la decisión se rechaza). Nunca se emite un token por error.
+    let (outcome, waiter) = {
         let db = st.db.lock_ok();
         let r = (|| -> Result<Outcome> {
             // El mensaje firmado se reconstruye desde la base de datos, nunca desde el móvil.
@@ -335,7 +344,8 @@ fn handle_decision(
                 db::audit(&db, "decision_rejected", None, Some(device_id), Some(request_id), &format!("{e:#}"))?;
             }
         }
-        r?
+        let outcome = r?;
+        (outcome, st.waiters.lock_ok().remove(request_id))
     };
     // Los demás móviles del usuario ya no necesitan mostrar el aviso.
     {
@@ -347,7 +357,6 @@ fn handle_decision(
             }
         }
     }
-    let waiter = st.waiters.lock_ok().remove(request_id);
     match waiter {
         Some(w) => {
             let _ = w.send(outcome);
@@ -517,11 +526,13 @@ where
             auth_attestation,
             conn_attestation,
         } => {
-            let reply = match pair_device(
+            // Verifica certificados y puede ejecutar `curl` (hasta 5 s): se avisa al ejecutor
+            // para que no deje sin hilos a los demás (PAM incluido).
+            let reply = match tokio::task::block_in_place(|| pair_device(
                 &st, &nonce, v, &secret, &device_name, &auth_pubkey, &conn_pubkey,
                 attestation.as_deref(), &conn_proof, &auth_proof,
                 auth_attestation.as_ref(), conn_attestation.as_ref(),
-            ) {
+            )) {
                 Ok((device_id, user)) => ToPhone::Paired { device_id, user },
                 Err(e) => {
                     let db = st.db.lock_ok();
@@ -614,7 +625,8 @@ where
                         send_update(&st, &mut fr).await?
                     }
                     Some(FromPhone::ActionRequest { action }) => {
-                        let reply = action_request(&st, &device_id, action)
+                        // `id` y `loginctl` son procesos externos: no bloquean un hilo del ejecutor.
+                        let reply = tokio::task::block_in_place(|| action_request(&st, &device_id, action))
                             .unwrap_or_else(|e| ToPhone::ActionResult { action_id: String::new(), ok: false, message: format!("{e:#}") });
                         send_json(&mut fr, &reply).await?
                     }
@@ -908,7 +920,7 @@ where
         .await;
     }
 
-    let (wtx, wrx) = oneshot::channel();
+    let (wtx, mut wrx) = oneshot::channel();
     st.waiters.lock_ok().insert(ch.request_id.clone(), wtx);
     let sent = targets
         .iter()
@@ -919,7 +931,7 @@ where
         .count();
     send_json(fr, &CtlResponse::Pending { request_id: ch.request_id.clone(), code, devices: sent }).await?;
 
-    let (outcome, detail) = match tokio::time::timeout(Duration::from_secs(timeout_s), wrx).await {
+    let (outcome, detail) = match tokio::time::timeout(Duration::from_secs(timeout_s), &mut wrx).await {
         Ok(Ok(Outcome::Approved)) => {
             let db = st.db.lock_ok();
             if db::consume(&db, &ch.request_id)? {
@@ -932,11 +944,22 @@ where
         Ok(Ok(Outcome::Denied)) => (Outcome::Denied, "rechazada en el móvil".to_string()),
         Ok(Ok(o)) => (o, String::new()),
         _ => {
-            st.waiters.lock_ok().remove(&ch.request_id);
+            // Con el bloqueo de la base, igual que `handle_decision`: o vence la solicitud o
+            // ya la había decidido el móvil (y entonces el resultado está en el canal).
             let db = st.db.lock_ok();
-            db::finish_if_pending(&db, &ch.request_id, "expired")?;
-            db::audit(&db, "request_expired", Some(&user), None, Some(&ch.request_id), "")?;
-            (Outcome::Expired, "nadie respondió a tiempo".to_string())
+            st.waiters.lock_ok().remove(&ch.request_id);
+            let expired = db::finish_if_pending(&db, &ch.request_id, "expired")?;
+            match (expired, wrx.try_recv()) {
+                (false, Ok(Outcome::Approved)) if db::consume(&db, &ch.request_id)? => {
+                    db::audit(&db, "request_consumed", Some(&user), None, Some(&ch.request_id), "")?;
+                    (Outcome::Approved, "aprobada con la huella en el móvil".to_string())
+                }
+                (false, Ok(Outcome::Denied)) => (Outcome::Denied, "rechazada en el móvil".to_string()),
+                _ => {
+                    db::audit(&db, "request_expired", Some(&user), None, Some(&ch.request_id), "")?;
+                    (Outcome::Expired, "nadie respondió a tiempo".to_string())
+                }
+            }
         }
     };
     send_json(fr, &CtlResponse::Result { outcome, detail }).await

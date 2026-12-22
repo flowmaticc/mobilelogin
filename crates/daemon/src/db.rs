@@ -74,8 +74,13 @@ pub fn open(path: &Path) -> Result<Connection> {
     let c = Connection::open(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     c.execute_batch(SCHEMA)?;
-    // Columnas añadidas en versiones posteriores (falla sin más si ya existen).
-    let _ = c.execute("ALTER TABLE devices ADD COLUMN app_version TEXT", []);
+    // Columna añadida en una versión posterior. Solo se ignora «ya existe»; cualquier otro
+    // error (disco lleno, base dañada) se comunica.
+    if let Err(e) = c.execute("ALTER TABLE devices ADD COLUMN app_version TEXT", []) {
+        if !e.to_string().contains("duplicate column name") {
+            return Err(e.into());
+        }
+    }
     Ok(c)
 }
 
@@ -161,6 +166,16 @@ pub fn insert_pairing(c: &Connection, secret_hash: &str, user: &str, expires_at:
         params![secret_hash, user, expires_at],
     )?;
     Ok(())
+}
+
+/// ¿Existe un código de emparejamiento vigente y sin usar? No lo consume.
+pub fn pairing_valid(c: &Connection, secret_hash: &str) -> Result<bool> {
+    let n: i64 = c.query_row(
+        "SELECT COUNT(*) FROM pairing_tokens WHERE secret_hash = ?1 AND used_at IS NULL AND expires_at >= ?2",
+        params![secret_hash, now()],
+        |r| r.get(0),
+    )?;
+    Ok(n > 0)
 }
 
 /// Consume un código de emparejamiento válido (un solo uso) y devuelve su usuario.
@@ -407,4 +422,23 @@ pub fn consume(c: &Connection, id: &str) -> Result<bool> {
         params![id, now()],
     )?;
     Ok(n == 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn el_codigo_de_emparejamiento_se_comprueba_sin_gastarlo() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        insert_pairing(&c, "h1", "ana", now() + 60).unwrap();
+        assert!(pairing_valid(&c, "h1").unwrap());
+        assert!(pairing_valid(&c, "h1").unwrap(), "comprobarlo no lo consume");
+        assert!(!pairing_valid(&c, "otro").unwrap(), "código inventado");
+        assert_eq!(take_pairing(&c, "h1").unwrap().as_deref(), Some("ana"));
+        assert!(!pairing_valid(&c, "h1").unwrap(), "ya usado");
+        insert_pairing(&c, "h2", "ana", now() - 1).unwrap();
+        assert!(!pairing_valid(&c, "h2").unwrap(), "caducado");
+    }
 }

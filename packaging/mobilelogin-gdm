@@ -38,7 +38,10 @@ MOD="$(ls /usr/lib/*/security/pam_mobilelogin.so /usr/lib64/security/pam_mobilel
 ANCHOR='^(@include[[:blank:]]+common-auth|auth[[:blank:]]+(include|substack)[[:blank:]]+(common-auth|system-auth|password-auth|system-login|system-remote-login|system-local-login))([[:blank:]]|$)'
 
 need_root() { [ "$(id -u)" = 0 ] || { echo "Hace falta root" >&2; exit 1; }; }
-has() { [ -f "$1" ] && grep -q pam_mobilelogin.so "$1"; }
+# Una línea es de MobileLogin si NO es un comentario y nombra el módulo (G6): un comentario del
+# administrador que lo mencione no cuenta ni se borra.
+ML_LINE='^[[:blank:]]*[^#[:blank:]].*pam_mobilelogin\.so'
+has() { [ -f "$1" ] && grep -Eq "$ML_LINE" "$1"; }
 
 # write FICHERO < contenido
 # Sustituye FICHERO de golpe: se escribe un temporal en el MISMO directorio y se cambia de nombre
@@ -81,7 +84,7 @@ add_line() {
 # Quita las líneas de MobileLogin (y deshace el include→substack si lo hizo add_line).
 strip_lines() {
   f="$1"
-  out="$(grep -v pam_mobilelogin.so "$f" || true)"  # grep sale con 1 si no queda ninguna línea
+  out="$(grep -Ev "$ML_LINE" "$f" || true)"  # grep sale con 1 si no queda ninguna línea
   printf '%s\n' "$out" | write "$f" || return 1
   if [ -f "$f.orig-mobilelogin" ] && ! cmp -s "$f" "$f.orig-mobilelogin" \
      && [ "$(norm < "$f")" = "$(norm < "$f.orig-mobilelogin")" ]; then
@@ -95,8 +98,8 @@ del_line() {
   f="$1"
   has "$f" || return 0
   strip_lines "$f"
-  # Si el resultado es idéntico a la copia original, se restaura tal cual.
-  if [ -f "$f.orig-mobilelogin" ] && cmp -s "$f" "$f.orig-mobilelogin"; then write "$f" < "$f.orig-mobilelogin"; fi
+  # Si el resultado es idéntico al original, se restaura y se borra la copia (G7).
+  if [ -f "$f.orig-mobilelogin" ] && cmp -s "$f" "$f.orig-mobilelogin"; then rm -f "$f.orig-mobilelogin"; fi
 }
 
 # --------------------------------------------------------------- ficheros de cada sitio
@@ -236,6 +239,8 @@ case "${1:-}" in
     for s in $SITES; do
       if [ "$1" = strict ] && [ "$s" = gdm ]; then
         echo "gdm no admite «contraseña y móvil»: la pantalla de inicio queda para recuperar el equipo" >&2
+        # Pedido expresamente → error; dentro de «all» es lo esperado y no lo es.
+        [ "${2:-gdm}" = gdm ] && err=1
         continue
       fi
       "${s}_$1" || { echo "$s: no se pudo cambiar" >&2; err=1; }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pruebas de regresión de G1 y G2 de packaging/mobilelogin-gdm (docs/analisis/mobilelogin-gdm.md).
+# Pruebas de regresión de G1, G2, G4, G5, G6 y G7 de packaging/mobilelogin-gdm (docs/analisis/mobilelogin-gdm.md).
 # SOLO en una VM o contenedor desechable, como root. Trabaja en un espacio de montaje propio
 # con una COPIA de /etc/pam.d encima, así que no toca la configuración real.
 # Necesita en /etc/pam.d: sudo, sudo-i, sshd, gdm-password y polkit-1 (o en /usr/lib/pam.d).
@@ -43,4 +43,19 @@ reset; mv /etc/pam.d/sudo /etc/pam.d/sudo.real; ln -s sudo.real /etc/pam.d/sudo
 sh $G on sudo >/dev/null 2>&1
 chk "G4 sudo sigue siendo enlace" si "$([[ -L /etc/pam.d/sudo ]] && echo si || echo no)"
 chk "G4 el destino lleva la línea" 1 "$(grep -c pam_mobilelogin /etc/pam.d/sudo.real)"
+# G5: «strict gdm» pedido expresamente es un error; dentro de «all» no lo es
+reset; sh $G strict gdm >/dev/null 2>&1; rc=$?
+chk "G5 strict gdm devuelve error" si "$([[ $rc -ne 0 ]] && echo si || echo no)"
+sh $G strict all >/dev/null 2>&1; rc=$?
+chk "G5 strict all sigue valiendo" 0 "$rc"
+
+# G6: un comentario del administrador que nombra el módulo no cuenta ni se borra
+reset; echo '# prueba antes con pam_mobilelogin.so, luego lo quité' >> /etc/pam.d/sudo
+chk "G6 el comentario no activa MobileLogin" off "$(sh $G status-all | awk '$1=="sudo"{print $2}')"
+sh $G on sudo >/dev/null 2>&1; sh $G off sudo >/dev/null 2>&1
+chk "G6 el comentario sobrevive a on y off" 1 "$(grep -c '^# prueba antes con pam_mobilelogin.so' /etc/pam.d/sudo)"
+
+# G7: tras «off» no quedan copias .orig-mobilelogin
+reset; sh $G on all >/dev/null 2>&1; sh $G off all >/dev/null 2>&1
+chk "G7 sin copias .orig tras off" 0 "$(ls /etc/pam.d | grep -c 'orig-mobilelogin')"
 exit $fallos
