@@ -22,6 +22,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,7 +61,7 @@ static int valid_name(const char *s) {
 
 static int write_all(int fd, const char *s, size_t n) {
     while (n > 0) {
-        ssize_t w = write(fd, s, n);
+        ssize_t w = send(fd, s, n, MSG_NOSIGNAL); /* sin SIGPIPE: no debe matar al programa anfitrión */
         if (w < 0) {
             if (errno == EINTR)
                 continue;
@@ -145,7 +146,12 @@ static int ctl_open(pam_handle_t *pamh, const struct opts *o, const char *req, s
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0)
         return -1;
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+    /* connect sin bloqueo: en un socket Unix devuelve EAGAIN si la cola del servicio está
+     * llena, en vez de dejar colgado el inicio de sesión. Después se vuelve a modo normal. */
+    int fl = fcntl(fd, F_GETFL);
+    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0 ||
+        connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+        fcntl(fd, F_SETFL, fl) != 0) {
         if (o->debug)
             pam_syslog(pamh, LOG_DEBUG, "servicio no disponible (%s)", strerror(errno));
         close(fd);
@@ -343,6 +349,11 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
         return do_notify(pamh, &o, quiet);
     if (strcmp(o.mode, "token") == 0)
         return do_token(pamh, &o);
+    if (strcmp(o.mode, "wait") != 0) {
+        /* Modo mal escrito: fallar cerrando, no caer en «wait» (F3). */
+        pam_syslog(pamh, LOG_ERR, "mode=%s desconocido", o.mode);
+        return PAM_SERVICE_ERR;
+    }
     int rc = do_wait(pamh, &o, quiet);
     /* «Contraseña y móvil»: la contraseña ya se comprobó antes en la pila; sin la
      * aprobación del móvil (rechazo, caducidad, sin móvil, sin servicio) se deniega. */
