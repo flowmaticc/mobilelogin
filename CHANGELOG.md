@@ -4,11 +4,13 @@ Cada versión publicada lleva aquí lo que cambió y lo que se corrigió. Estas 
 descripción de cada versión en «Releases» (`scripts/notas-version.sh vX.Y.Z`). Al preparar una versión
 nueva, se añade su sección **antes** de firmarla y publicarla.
 
-## v0.3.5
+## v0.3.6
 
-(La 0.3.4 no llegó a publicarse: esta versión incluye todo lo suyo y además lo siguiente.)
+(Las versiones 0.3.4 y 0.3.5 no llegaron a publicarse: esta incluye todo lo suyo y además lo siguiente.)
 
 **Novedades**
+- **«Buscar actualización» en el móvil pregunta primero a tus PC** si traen una app más nueva y, si la traen, se la descargas por la Wi-Fi sin gastar datos; solo si ninguno responde mira en GitHub. (Un PC con versión anterior a esta no contesta y el móvil pasa a GitHub.)
+- **Las tarjetas del Resumen son botones:** en el móvil, «PC conectados» lleva a «Mis PC»; en la app de escritorio, «Móviles conectados» lleva a «Móviles» y «Red actual» a «Redes de confianza».
 - **La app del móvil tiene ahora el mismo diseño que el programa de escritorio:** gris cálido y naranja, tarjetas con borde fino, iconos de trazo, píldoras de estado (Conectado / Sin conexión), cabecera con el logo y barra inferior con iconos. Afecta a Resumen, Mis PC, Actividad, Ajustes, la pantalla de aprobar (código grande y datos de la solicitud en tarjetas) y los diálogos.
 - Resumen: tarjeta de estado y tres cifras (PC conectados, por aprobar, red).
 
