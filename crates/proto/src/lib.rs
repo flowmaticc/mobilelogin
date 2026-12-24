@@ -18,6 +18,15 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 pub const PROTOCOL_VERSION: u32 = 1;
+/// Protocolo más antiguo que este PC todavía admite (N-1). Un móvil que hable uno entre este y
+/// `PROTOCOL_VERSION` puede vincularse y conectar. Subir `PROTOCOL_VERSION` sin bajar esto solo
+/// cuando el protocolo anterior siga funcionando; retirar uno exige aviso y plazo (docs/propuestas.md, apartado 8).
+pub const MIN_PROTOCOL_VERSION: u32 = 1;
+
+/// ¿Admite este PC el protocolo `v`?
+pub fn protocol_supported(v: u32) -> bool {
+    (MIN_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&v)
+}
 /// Tamaño máximo de una línea JSON en cualquier conexión.
 pub const MAX_LINE: usize = 64 * 1024;
 /// Validez de un código de emparejamiento, en segundos.
@@ -351,14 +360,29 @@ pub enum ToPhone {
         code: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expires_in: Option<i64>,
+        /// De dónde viene el intento (p. ej. la IP de quien intenta entrar por SSH). Solo se muestra; no
+        /// forma parte de lo que firma el móvil. Los móviles antiguos lo ignoran.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<String>,
     },
     DecisionResult { request_id: String, accepted: bool, reason: String },
+    /// Aviso para el usuario que el PC quiere enseñar en el móvil (p. ej. «se ha vinculado otro móvil»).
+    /// Los móviles antiguos lo ignoran.
+    Notice { message: String },
     /// Respuesta al latido del móvil.
     Pong,
     /// La solicitud ya no hace falta (por ejemplo, se entró con la contraseña).
     Cancel { request_id: String },
     /// El PC trae una versión de la app más nueva que la del móvil.
-    UpdateAvailable { version_name: String, version_code: i64, size: u64, sha256: String },
+    UpdateAvailable {
+        version_name: String,
+        version_code: i64,
+        size: u64,
+        sha256: String,
+        /// La app actual ya no puede aprobar: hay que actualizar (las apps antiguas ignoran este campo).
+        #[serde(default)]
+        required: bool,
+    },
     /// Trozo de la APK (base64url). `last` marca el final.
     UpdateChunk { offset: u64, data: String, last: bool },
     Error { message: String },
@@ -411,6 +435,13 @@ pub enum FromPhone {
     ActionConfirm { action_id: String, signature: String },
     /// Pide la actividad reciente de este móvil en el PC.
     GetActivity,
+    /// «No he sido yo»: el usuario rechazó una solicitud que él no inició. Se envía además del rechazo
+    /// normal y solo sirve para dejarlo anotado en el PC (un PC antiguo lo ignora).
+    Report { request_id: String },
+    /// Cualquier tipo de mensaje que esta versión no conoce (un móvil más nuevo). Se ignora sin
+    /// cerrar la conexión: compatibilidad N y N-1.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -448,6 +479,17 @@ pub struct ApkInfo {
     /// SHA-256 del certificado con que se firman las versiones publicadas de la app.
     #[serde(default)]
     pub signer_sha256: Option<String>,
+    /// Versión de la app por debajo de la cual el móvil NO puede aprobar (sí puede actualizarse). Solo
+    /// se pone por un protocolo ya retirado o un fallo grave; lo declara el paquete firmado, no un servidor.
+    #[serde(default)]
+    pub min_app_version_code: Option<i64>,
+}
+
+/// Origen de un intento (dirección IP o nombre de equipo) apto para mostrar: solo letras, cifras y `.:-_%`,
+/// hasta 64 caracteres. Cualquier otra cosa se descarta (lo envía el módulo PAM, no un móvil, pero el
+/// texto acaba en una pantalla y no debe poder llevar nada raro).
+pub fn clean_origin(o: Option<String>) -> Option<String> {
+    o.filter(|s| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || ".:-_%".contains(c)))
 }
 
 /// Codifica en base64url (trozos de la APK).
@@ -472,13 +514,30 @@ pub enum CtlRequest {
     PairStart { user: String, addr: Option<String> },
     Devices,
     Revoke { device_id: String },
-    Authenticate { user: String, service: String, timeout_s: u64 },
+    /// `origin`: de dónde viene el intento (IP del cliente SSH, `PAM_RHOST`); solo para mostrarlo al usuario.
+    Authenticate {
+        user: String,
+        service: String,
+        timeout_s: u64,
+        #[serde(default)]
+        origin: Option<String>,
+        /// «Contraseña y móvil»: sin móvil no se entra. El PC espera unos segundos a que un móvil
+        /// vinculado, pero aún no conectado, reconecte (U4) antes de dar la solicitud por perdida.
+        #[serde(default)]
+        require: bool,
+    },
     Audit { limit: u32 },
     /// Datos públicos del equipo (para anunciarlo en la red local).
     Info,
     /// Pide la aprobación al móvil SIN esperar (login de GDM en paralelo con la contraseña).
     /// Si el móvil aprueba, el servicio emite un token de un solo uso a los observadores.
-    Notify { user: String, service: String, timeout_s: u64 },
+    Notify {
+        user: String,
+        service: String,
+        timeout_s: u64,
+        #[serde(default)]
+        origin: Option<String>,
+    },
     /// Canjea un token de un solo uso (módulo PAM en el servicio gdm-ovirtcred).
     Redeem { token: String },
     /// Cancela las solicitudes pendientes de un usuario (ya entró con la contraseña).
@@ -526,6 +585,48 @@ pub enum CtlResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn origen_de_la_solicitud() {
+        assert_eq!(clean_origin(Some("192.168.1.20".into())), Some("192.168.1.20".into()));
+        assert_eq!(clean_origin(Some("fe80::1%eth0".into())), Some("fe80::1%eth0".into()));
+        assert_eq!(clean_origin(Some("a b".into())), None);
+        assert_eq!(clean_origin(Some("<x>".into())), None);
+        assert_eq!(clean_origin(Some("".into())), None);
+        assert_eq!(clean_origin(Some("x".repeat(65))), None);
+        assert_eq!(clean_origin(None), None);
+    }
+
+    #[test]
+    fn rango_de_protocolo() {
+        assert!(protocol_supported(PROTOCOL_VERSION));
+        assert!(protocol_supported(MIN_PROTOCOL_VERSION));
+        assert!(!protocol_supported(0));
+        assert!(!protocol_supported(PROTOCOL_VERSION + 1));
+    }
+
+    #[test]
+    fn apk_json_antiguo_sin_version_minima() {
+        let i: ApkInfo = serde_json::from_str(r#"{"version_name":"0.3.3","version_code":9,"sha256":"x"}"#).unwrap();
+        assert_eq!(i.min_app_version_code, None);
+    }
+
+    #[test]
+    fn aviso_no_he_sido_yo() {
+        let m: FromPhone = serde_json::from_str(r#"{"type":"report","request_id":"abc"}"#).unwrap();
+        assert!(matches!(m, FromPhone::Report { request_id } if request_id == "abc"));
+    }
+
+    #[test]
+    fn mensaje_desconocido_del_movil_no_es_error() {
+        // Un móvil más nuevo envía un tipo que este PC no conoce: se lee como Unknown.
+        let m: FromPhone = serde_json::from_str(r#"{"type":"funcion_nueva","x":1}"#).unwrap();
+        assert!(matches!(m, FromPhone::Unknown));
+        // Los tipos conocidos siguen leyéndose igual, y uno conocido mal formado sigue fallando.
+        assert!(matches!(serde_json::from_str::<FromPhone>(r#"{"type":"ping"}"#).unwrap(), FromPhone::Ping));
+        assert!(serde_json::from_str::<FromPhone>(r#"{"type":"decision"}"#).is_err());
+        assert!(serde_json::from_str::<FromPhone>("no es json").is_err());
+    }
 
     fn challenge() -> AuthChallenge {
         AuthChallenge {

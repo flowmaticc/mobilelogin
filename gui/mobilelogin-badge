@@ -9,6 +9,7 @@ No guarda nada ni habla con la red.
 """
 
 import json
+import os
 import subprocess
 import sys
 
@@ -38,10 +39,24 @@ def emit(bus, n):
                     GLib.Variant("(sa{sv})", (APP_URI, props)))
 
 
+def package_version():
+    try:
+        with open("/usr/share/mobilelogin/project.json") as f:
+            return json.load(f).get("version", "")
+    except (OSError, ValueError):
+        return ""
+
+
 def main():
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    started = package_version()
 
     def tick():
+        # U5: si el paquete se actualizó, este programa sigue siendo el viejo hasta cerrar la sesión:
+        # se vuelve a lanzar solo.
+        now = package_version()
+        if started and now and now != started:
+            os.execv(sys.executable, [sys.executable] + sys.argv)
         n = count_devices()
         if n is not None:
             emit(bus, n)

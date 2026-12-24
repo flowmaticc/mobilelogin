@@ -87,6 +87,8 @@ enum Auto {
     Ask,
     Approve,
     Deny,
+    /// Rechaza y, además, avisa «No he sido yo».
+    NotMe,
     /// No responde: sirve para probar la caducidad.
     Ignore,
 }
@@ -315,7 +317,7 @@ async fn listen(st: &SimState, auto: Auto, capture: Option<&Path>, once: bool, r
     println!("Conectado a «{}». Esperando solicitudes…", st.host_name);
     loop {
         match recv(&mut conn).await? {
-            ToPhone::AuthRequest { challenge, host_name, code, .. } => {
+            ToPhone::AuthRequest { challenge, host_name, code, origin, .. } => {
                 if challenge.host_id != st.host_id {
                     println!("Solicitud ignorada: viene de otro equipo.");
                     continue;
@@ -325,6 +327,9 @@ async fn listen(st: &SimState, auto: Auto, capture: Option<&Path>, once: bool, r
                     continue;
                 }
                 let quedan = challenge.expires_at - now();
+                if let Some(o) = &origin {
+                    println!("  Origen:   {o}");
+                }
                 println!(
                     "\nSolicitud de acceso\n  Equipo:   {host_name}\n  Usuario:  {}\n  Servicio: {}\n  Código:   {code}\n  Caduca en {quedan} s",
                     challenge.user, challenge.service
@@ -332,7 +337,7 @@ async fn listen(st: &SimState, auto: Auto, capture: Option<&Path>, once: bool, r
                 let decision = match auto {
                     Auto::Ask => ask().await?,
                     Auto::Approve => Decision::Approve,
-                    Auto::Deny => Decision::Deny,
+                    Auto::Deny | Auto::NotMe => Decision::Deny,
                     Auto::Ignore => {
                         println!("(modo ignorar: sin respuesta)");
                         continue;
@@ -354,6 +359,10 @@ async fn listen(st: &SimState, auto: Auto, capture: Option<&Path>, once: bool, r
                 }
                 println!("Decisión firmada: {decision:?}");
                 send(&mut conn, &msg).await?;
+                if matches!(auto, Auto::NotMe) {
+                    send(&mut conn, &FromPhone::Report { request_id: challenge.request_id.clone() }).await?;
+                    println!("Avisado: «No he sido yo»");
+                }
             }
             ToPhone::DecisionResult { accepted, reason, .. } => {
                 println!("Respuesta del PC: {} ({reason})", if accepted { "aceptada" } else { "rechazada" });

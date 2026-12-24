@@ -45,12 +45,13 @@ class LinkService : Service() {
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 lan = network
+                Hub.lan = network
                 // Red local nueva: las conexiones anteriores pueden estar muertas; reconectar ya.
                 synchronized(workers) { workers.values.forEach { it.kick(resetWait = true) } }
             }
 
             override fun onLost(network: Network) {
-                if (lan == network) lan = null
+                if (lan == network) { lan = null; Hub.lan = null }
                 synchronized(workers) { workers.values.forEach { it.kick() } }
             }
         }
@@ -123,6 +124,7 @@ class LinkService : Service() {
         val total = synchronized(workers) { workers.size }
         if (total == 0) return
         val connected = Hub.links.size
+        Notifications.cancelOrphanRequests(this)
         // El aviso de la VPN es lo único que el usuario puede arreglar: se muestra siempre en
         // la notificación, aunque haya varios PC (si no, solo se vería «0 de N equipos»).
         val text = if (connected < total && Hub.statuses.values.any { it == VPN_HINT }) {
@@ -132,7 +134,7 @@ class LinkService : Service() {
         } else {
             "Conectado a $connected de $total equipos"
         }
-        Notifications.updateOngoing(this, text)
+        Notifications.updateOngoing(this, text, connected > 0)
     }
 
     /** Conexión con un PC: reconecta sola, busca el PC por mDNS si cambia de IP y envía latidos. */
@@ -212,10 +214,16 @@ class LinkService : Service() {
                     )
                     val r = l.read() ?: error("el PC cerró la conexión")
                     if (r.getString("type") != "logged_in") {
-                        Hub.note("${p.hostName} rechazó este móvil: ${r.optString("message")}", p.hostId)
-                        status("$REJECTED_PREFIX. Quítalo y vuelve a vincularlo.")
-                        running = false
-                        break
+                        val why = r.optString("message")
+                        Hub.note("${p.hostName} rechazó este móvil: $why", p.hostId)
+                        // A8: solo es definitivo si el PC ya no conoce este móvil o lo revocó. Cualquier otro
+                        // rechazo (reloj, prueba no válida, error pasajero) se reintenta con espera.
+                        if (why.contains("revocado", true) || why.contains("desconocido", true)) {
+                            status("$REJECTED_PREFIX. Quítalo y vuelve a vincularlo.")
+                            running = false
+                            break
+                        }
+                        error("el PC rechazó la conexión: $why")
                     }
                     wait = 2000L
                     // Latido cada 2 min: detecta conexiones muertas con un consumo mínimo.
@@ -256,6 +264,13 @@ class LinkService : Service() {
                             "action_challenge", "action_result" -> Hub.onAction(p.hostId, m)
                             "activity" -> Hub.setActivity(p.hostId, m.getJSONArray("entries"))
                             "error" -> Hub.note("${p.hostName}: ${m.optString("message")}", p.hostId)
+                            "notice" -> {
+                                val msg = m.optString("message").take(200)
+                                if (msg.isNotEmpty()) {
+                                    Hub.note("${p.hostName}: $msg", p.hostId)
+                                    Notifications.showNotice(this@LinkService, "${p.hostName}: $msg")
+                                }
+                            }
                         }
                     }
                 } catch (e: Exception) {
@@ -345,12 +360,15 @@ class LinkService : Service() {
         val pending = Hub.Pending(
             p.hostId, c, code, m.optString("host_name", p.hostName),
             deadline = android.os.SystemClock.elapsedRealtime() + left * 1000,
+            origin = m.optString("origin").takeIf { it.isNotEmpty() && it.length <= 64 },
         )
         Hub.pending[c.requestId] = pending
-        Hub.note("Solicitud de ${pending.hostName}: ${c.user} (${c.service}), código $code", p.hostId)
+        Hub.note("Solicitud de ${pending.hostName}: ${c.user} (${c.service})${pending.origin?.let { " desde $it" } ?: ""}, código $code", p.hostId)
         main.postDelayed({ Hub.expire(this, c.requestId) }, left * 1000)
 
-        if (Hub.visible > 0) {
+        // A1: con una pantalla de aprobación ya abierta, la nueva solicitud va a la notificación (no a una
+        // segunda pantalla que el sistema no mostraría).
+        if (Hub.visible > 0 && Hub.approvalsOpen == 0) {
             startActivity(Notifications.approvalIntent(this, c.requestId))
         } else {
             Notifications.showRequest(this, c.requestId, pending)

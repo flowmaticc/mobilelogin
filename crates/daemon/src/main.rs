@@ -58,6 +58,13 @@ struct Args {
     /// apagar) se comprueban y se registran, pero no se ejecutan.
     #[arg(long)]
     simulate_actions: bool,
+    /// Solicitudes de acceso que un usuario puede iniciar por minuto (sudo, polkit, SSH) antes de que el
+    /// PC deje de molestar al móvil: frena a quien repite intentos para cansar al usuario (S3).
+    #[arg(long, default_value_t = 10)]
+    rate_limit: usize,
+    /// Segundos que se espera a que reconecte un móvil vinculado en «contraseña y móvil» (U4).
+    #[arg(long, default_value_t = 12)]
+    connect_grace: u64,
     /// Carpeta con la APK que acompaña al paquete (MobileLogin.apk y apk.json).
     #[arg(long, default_value = "/usr/share/mobilelogin")]
     apk_dir: PathBuf,
@@ -78,6 +85,10 @@ struct State {
     allow_unattested: bool,
     simulate_actions: bool,
     no_revocation_check: bool,
+    rate_limit: usize,
+    connect_grace: u64,
+    /// Instantes de las últimas solicitudes de cada usuario (ventana de un minuto).
+    recent_requests: Mutex<HashMap<String, std::collections::VecDeque<Instant>>>,
     /// APK incluida en el paquete del PC, si la hay.
     apk: Option<(ApkInfo, PathBuf)>,
     tls_pin: String,
@@ -93,6 +104,8 @@ struct State {
     actions: Mutex<HashMap<String, ActionChallenge>>,
     /// Plazos monótonos de solicitudes y acciones (hoja del orden de bloqueo: se toma el último).
     deadlines: Mutex<Deadlines>,
+    /// Origen de cada solicitud (IP en SSH), solo en memoria y solo para mostrarlo al móvil.
+    origins: Mutex<HashMap<String, (String, Instant)>>,
     next_conn: AtomicU64,
     my_uid: u32,
 }
@@ -157,11 +170,15 @@ where
     }
 }
 
+/// Nombres admitidos (deben coincidir con `valid_name` del módulo PAM): letras, cifras, `.`, `_`, `-`,
+/// y `@` y `$` (usuarios de dominio como `ana@empresa.com` o cuentas de equipo). Se evita `\\`
+/// porque el módulo PAM escribe el JSON sin escapar nada.
+fn valid_user_name(user: &str) -> bool {
+    !user.is_empty() && user.len() <= 64 && user.chars().all(|c| c.is_ascii_alphanumeric() || "._-@$".contains(c))
+}
+
 fn user_exists(user: &str) -> bool {
-    let valid = !user.is_empty()
-        && user.len() <= 32
-        && user.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
-    if !valid {
+    if !valid_user_name(user) {
         return false;
     }
     // NSS (getpwnam_r): también usuarios de LDAP/SSSD, no solo /etc/passwd.
@@ -192,7 +209,7 @@ fn pair_device(
     auth_chain: Option<&Vec<String>>,
     conn_chain: Option<&Vec<String>>,
 ) -> Result<(String, String)> {
-    ensure!(v == PROTOCOL_VERSION, "versión de protocolo no soportada");
+    ensure!(protocol_supported(v), "versión de protocolo no soportada");
     ensure!(
         !name.trim().is_empty() && name.len() <= 64 && !name.chars().any(char::is_control),
         "nombre de dispositivo no válido"
@@ -216,10 +233,19 @@ fn pair_device(
             st.apk.as_ref().and_then(|(i, _)| i.signer_sha256.as_deref()),
             st.allow_unattested,
         )?;
-        let summary = attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?, &signers)?;
-        let mut serials = attest::chain_serials(auth_chain.map(|v| v.as_slice()).unwrap_or(&[]))?;
-        serials.extend(attest::chain_serials(conn_chain.map(|v| v.as_slice()).unwrap_or(&[]))?);
-        format!("{summary}{}", check_revocation(st, &serials)?)
+        match attest::verify_pairing(auth_chain, conn_chain, auth_pub, conn_pub, &unb64(nonce)?, &signers) {
+            Ok(summary) => {
+                let mut serials = attest::chain_serials(auth_chain.map(|v| v.as_slice()).unwrap_or(&[]))?;
+                serials.extend(attest::chain_serials(conn_chain.map(|v| v.as_slice()).unwrap_or(&[]))?);
+                format!("{summary}{}", check_revocation(st, &serials)?)
+            }
+            // SOLO PRUEBAS (--allow-unattested): el emulador de Android da una cadena de atestación por
+            // software que no termina en Google. En el servicio normal esto sigue siendo un error.
+            Err(e) if st.allow_unattested && format!("{e:#}").contains("raíz de atestación de Google") => {
+                "SIN VERIFICAR (modo pruebas): atestación de software (emulador)".to_string()
+            }
+            Err(e) => return Err(e),
+        }
     };
 
     let db = st.db.lock_ok();
@@ -418,7 +444,34 @@ fn issue_token(st: &State, request_id: &str) -> Result<()> {
 
 /// Pide la aprobación al móvil sin esperar. Si el móvil aún no está conectado, la
 /// solicitud queda pendiente y se le entrega en cuanto se conecte.
-fn notify(st: &State, user: &str, service: &str, timeout_s: u64) -> Result<CtlResponse> {
+/// S3: ¿ha pedido ya este usuario demasiadas solicitudes en el último minuto? Cuenta la actual.
+fn rate_limited(st: &State, user: &str) -> bool {
+    let mut m = st.recent_requests.lock_ok();
+    let q = m.entry(user.to_string()).or_default();
+    while q.front().is_some_and(|t| t.elapsed() > Duration::from_secs(60)) {
+        q.pop_front();
+    }
+    if q.len() >= st.rate_limit {
+        return true;
+    }
+    q.push_back(Instant::now());
+    false
+}
+
+/// Guarda el origen de una solicitud (solo para mostrarlo) y olvida los de más de 10 minutos.
+fn set_origin(st: &State, request_id: &str, origin: Option<&str>) {
+    let mut m = st.origins.lock_ok();
+    m.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(600));
+    if let Some(o) = origin {
+        m.insert(request_id.to_string(), (o.to_string(), Instant::now()));
+    }
+}
+
+fn origin_of(st: &State, request_id: &str) -> Option<String> {
+    st.origins.lock_ok().get(request_id).map(|(o, _)| o.clone())
+}
+
+fn notify(st: &State, user: &str, service: &str, timeout_s: u64, origin: Option<String>) -> Result<CtlResponse> {
     ensure!(user_exists(user), "el usuario «{user}» no existe");
     let timeout_s = timeout_s.clamp(10, 300) as i64;
     let db = st.db.lock_ok();
@@ -448,7 +501,13 @@ fn notify(st: &State, user: &str, service: &str, timeout_s: u64) -> Result<CtlRe
     };
     db::insert_request(&db, &ch)?;
     st.deadlines.lock_ok().track(&ch.request_id, timeout_s, Instant::now());
-    db::audit(&db, "request_created", Some(user), None, Some(&ch.request_id), &format!("{service} (sin bloqueo)"))?;
+    let origin = clean_origin(origin);
+    set_origin(st, &ch.request_id, origin.as_deref());
+    let detail = match &origin {
+        Some(o) => format!("{service} (sin bloqueo) desde {o}"),
+        None => format!("{service} (sin bloqueo)"),
+    };
+    db::audit(&db, "request_created", Some(user), None, Some(&ch.request_id), &detail)?;
     let code = ch.display_code();
     let sent = targets
         .iter()
@@ -458,6 +517,7 @@ fn notify(st: &State, user: &str, service: &str, timeout_s: u64) -> Result<CtlRe
                 host_name: st.host_name.clone(),
                 code: code.clone(),
                 expires_in: Some(timeout_s),
+                origin: origin.clone(),
             })
             .is_ok()
         })
@@ -546,6 +606,8 @@ where
     };
 
     let mut pending_update: Option<ToPhone> = None;
+    // La app de este móvil es más antigua que la mínima del paquete: puede actualizarse, pero no aprobar.
+    let mut update_required = false;
     let (device_id, user) = match first {
         FromPhone::Pair {
             v,
@@ -566,7 +628,18 @@ where
                 attestation.as_deref(), &conn_proof, &auth_proof,
                 auth_attestation.as_ref(), conn_attestation.as_ref(),
             )) {
-                Ok((device_id, user)) => ToPhone::Paired { device_id, user },
+                Ok((device_id, user)) => {
+                    // S2: avisa a los demás móviles de este usuario de que se ha vinculado uno nuevo.
+                    let aviso = ToPhone::Notice {
+                        message: format!("Se ha vinculado un móvil nuevo («{}») a {}. Si no has sido tú, quítalo en el PC.", device_name, user),
+                    };
+                    for (id, p) in st.phones.lock_ok().iter() {
+                        if *id != device_id && p.user == user {
+                            let _ = p.tx.send(aviso.clone());
+                        }
+                    }
+                    ToPhone::Paired { device_id, user }
+                }
                 Err(e) => {
                     let db = st.db.lock_ok();
                     audit_unauth(&db, "pair_failed", None, &format!("{peer}: {e:#}"))?;
@@ -583,6 +656,9 @@ where
                     db::set_app_version(&db, &device_id, v)?;
                 }
                 // Si el PC trae una app más nueva, se le ofrece al móvil.
+                if let (Some((info, _)), Some(code)) = (&st.apk, app_version_code) {
+                    update_required = info.min_app_version_code.is_some_and(|m| code < m);
+                }
                 if let (Some((info, path)), Some(code)) = (&st.apk, app_version_code) {
                     if code < info.version_code {
                         pending_update = Some(ToPhone::UpdateAvailable {
@@ -590,6 +666,7 @@ where
                             version_code: info.version_code,
                             size: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
                             sha256: info.sha256.clone(),
+                            required: update_required,
                         });
                     }
                 }
@@ -609,7 +686,9 @@ where
         | FromPhone::GetUpdate
         | FromPhone::ActionRequest { .. }
         | FromPhone::ActionConfirm { .. }
-        | FromPhone::GetActivity => {
+        | FromPhone::GetActivity
+        | FromPhone::Report { .. }
+        | FromPhone::Unknown => {
             send_json(&mut fr, &ToPhone::Error { message: "primero hay que iniciar sesión".into() }).await?;
             return Ok(());
         }
@@ -638,10 +717,12 @@ where
                 .map(|dl| dl.saturating_duration_since(Instant::now()).as_secs() as i64)
                 .unwrap_or_else(|| (ch.expires_at - now()).max(0))
         };
-        let _ = tx.send(ToPhone::AuthRequest { challenge: ch, host_name: st.host_name.clone(), code, expires_in: Some(left) });
+        let origin = origin_of(&st, &ch.request_id);
+        let _ = tx.send(ToPhone::AuthRequest { challenge: ch, host_name: st.host_name.clone(), code, expires_in: Some(left), origin });
     }
     st.phones.lock_ok().insert(device_id.clone(), Phone { user, tx, conn });
 
+    let mut unknown_msgs = 0u32;
     let result = async {
         loop {
             tokio::select! {
@@ -652,8 +733,18 @@ where
                 },
                 inc = recv_json::<_, FromPhone>(&mut fr) => match inc? {
                     None => break,
+                    // Un tipo de mensaje que este PC no conoce (móvil más nuevo): se ignora sin cerrar la
+                    // conexión (compatibilidad N y N-1), hasta 50 por conexión.
+                    Some(FromPhone::Unknown) => {
+                        unknown_msgs += 1;
+                        if unknown_msgs > 50 { break; }
+                    }
                     Some(FromPhone::Decision { request_id, decision, signature }) => {
-                        let reply = match handle_decision(&st, &device_id, &request_id, decision, &signature) {
+                        let reply = match if update_required {
+                            Err(anyhow!("hay que actualizar la app del móvil antes de aprobar"))
+                        } else {
+                            handle_decision(&st, &device_id, &request_id, decision, &signature)
+                        } {
                             Ok(()) => ToPhone::DecisionResult { request_id, accepted: true, reason: "aceptada".into() },
                             Err(e) => ToPhone::DecisionResult { request_id, accepted: false, reason: format!("{e:#}") },
                         };
@@ -699,6 +790,17 @@ where
                             Err(e) => {
                                 let r = ToPhone::ActionResult { action_id, ok: false, message: format!("{e:#}") };
                                 send_json(&mut fr, &r).await?
+                            }
+                        }
+                    }
+                    Some(FromPhone::Report { request_id }) => {
+                        // «No he sido yo»: solo se anota, y solo si la solicitud era de este usuario.
+                        let db = st.db.lock_ok();
+                        let owner = user_of(&db, &device_id)?;
+                        if let Some((ch, _)) = db::get_request(&db, &request_id)? {
+                            if ch.user == owner {
+                                db::audit(&db, "request_reported", Some(&owner), Some(&device_id), Some(&request_id),
+                                          &format!("«no he sido yo»: {}", ch.service))?;
                             }
                         }
                     }
@@ -920,11 +1022,33 @@ fn revoke(st: &State, device_id: &str) -> Result<CtlResponse> {
     Ok(CtlResponse::Revoked { device_id: device_id.to_string() })
 }
 
-async fn authenticate<S>(st: &Arc<State>, fr: &mut S, user: String, service: String, timeout_s: u64) -> Result<()>
+async fn authenticate<S>(
+    st: &Arc<State>,
+    fr: &mut S,
+    user: String,
+    service: String,
+    timeout_s: u64,
+    origin: Option<String>,
+    require: bool,
+) -> Result<()>
 where
     S: Sink<String, Error = LinesCodecError> + Unpin,
 {
     let timeout_s = timeout_s.clamp(3, 120);
+    if rate_limited(st, &user) {
+        {
+            let db = st.db.lock_ok();
+            db::audit(&db, "request_rate_limited", Some(&user), None, None, &service)?;
+        }
+        return send_json(
+            fr,
+            &CtlResponse::Result {
+                outcome: Outcome::Denied,
+                detail: "demasiadas solicitudes seguidas; espera un minuto o usa la contraseña".into(),
+            },
+        )
+        .await;
+    }
     let t = now();
     let ch = AuthChallenge {
         request_id: random_hex(16),
@@ -937,11 +1061,42 @@ where
     };
     let code = ch.display_code();
 
+    // U4: en «contraseña y móvil», un móvil vinculado que todavía no ha reconectado (en segundo plano
+    // tarda hasta 60 s) recibe un margen corto antes de dar la solicitud por perdida. Sin móviles
+    // vinculados no se espera; en «móvil o contraseña» tampoco (la contraseña sirve al instante).
+    let waited = if require {
+        let has_device = {
+            let db = st.db.lock_ok();
+            db::list_devices(&db)?.iter().any(|d| d.user == user && d.revoked_at.is_none())
+        };
+        let limit = Duration::from_secs(st.connect_grace.min(timeout_s.saturating_sub(2)));
+        let start = Instant::now();
+        while has_device && start.elapsed() < limit {
+            let connected = {
+                let db = st.db.lock_ok();
+                st.phones.lock_ok().iter().any(|(id, p)| p.user == user && db::device_active(&db, id).unwrap_or(false))
+            };
+            if connected {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        start.elapsed().as_secs()
+    } else {
+        0
+    };
+    // El tiempo esperado se descuenta del plazo: el módulo PAM solo espera `timeout` + 5 s en total.
+    let timeout_s = timeout_s.saturating_sub(waited).max(3);
     let targets: Vec<mpsc::UnboundedSender<ToPhone>> = {
         let db = st.db.lock_ok();
         db::insert_request(&db, &ch)?;
         st.deadlines.lock_ok().track(&ch.request_id, timeout_s as i64, Instant::now());
-        db::audit(&db, "request_created", Some(&user), None, Some(&ch.request_id), &ch.service)?;
+        set_origin(st, &ch.request_id, origin.as_deref());
+        let detail = match &origin {
+            Some(o) => format!("{} desde {o}", ch.service),
+            None => ch.service.clone(),
+        };
+        db::audit(&db, "request_created", Some(&user), None, Some(&ch.request_id), &detail)?;
         let phones = st.phones.lock_ok();
         phones
             .iter()
@@ -976,6 +1131,7 @@ where
                 host_name: st.host_name.clone(),
                 code: code.clone(),
                 expires_in: Some(timeout_s as i64),
+                origin: origin.clone(),
             })
             .is_ok()
         })
@@ -1219,8 +1375,8 @@ async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
     };
     let denied = || Ok(CtlResponse::Error { message: "no autorizado: hace falta ser administrador".into() });
     let reply = match (req, caller.as_deref()) {
-        (CtlRequest::Authenticate { user, service, timeout_s }, None) => {
-            return authenticate(&st, &mut fr, user, service, timeout_s).await;
+        (CtlRequest::Authenticate { user, service, timeout_s, origin, require }, None) => {
+            return authenticate(&st, &mut fr, user, service, timeout_s, clean_origin(origin), require).await;
         }
         (CtlRequest::Authenticate { .. }, Some(_)) | (CtlRequest::PairStart { .. }, Some(_)) => denied(),
         (CtlRequest::PairStart { user, addr }, None) => pair_start(&st, &user, addr),
@@ -1234,7 +1390,7 @@ async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
                 _ => revoke(&st, &device_id),
             }
         }
-        (CtlRequest::Notify { user, service, timeout_s }, None) => notify(&st, &user, &service, timeout_s),
+        (CtlRequest::Notify { user, service, timeout_s, origin }, None) => notify(&st, &user, &service, timeout_s, origin),
         (CtlRequest::Redeem { token }, None) => redeem(&st, &token),
         (CtlRequest::Cancel { user }, None) => cancel(&st, &user),
         (CtlRequest::WatchTokens, None) => {
@@ -1359,6 +1515,9 @@ async fn main() -> Result<()> {
         allow_unattested: args.allow_unattested,
         simulate_actions: args.simulate_actions,
         no_revocation_check: args.no_revocation_check,
+        rate_limit: args.rate_limit,
+        connect_grace: args.connect_grace,
+        recent_requests: Mutex::new(HashMap::new()),
         apk: load_apk(&args.apk_dir),
         tls_pin,
         phones: Mutex::new(HashMap::new()),
@@ -1366,6 +1525,7 @@ async fn main() -> Result<()> {
         token_watchers: Mutex::new(Vec::new()),
         actions: Mutex::new(HashMap::new()),
         deadlines: Mutex::new(Deadlines::default()),
+        origins: Mutex::new(HashMap::new()),
         trusted_networks: Mutex::new(trusted_networks),
         next_conn: AtomicU64::new(1),
         my_uid,
@@ -1472,6 +1632,16 @@ async fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn nombres_de_usuario_admitidos() {
+        for ok in ["jose", "ana.perez", "a_b-c", "ana@empresa.com", "PC01$"] {
+            assert!(super::valid_user_name(ok), "{ok}");
+        }
+        for mal in ["", "a b", "a\"b", "a\\b", "a/b", &"x".repeat(65)] {
+            assert!(!super::valid_user_name(mal), "{mal}");
+        }
+    }
     use super::*;
 
     #[test]

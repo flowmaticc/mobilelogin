@@ -112,6 +112,24 @@ class WizardActivity : Activity() {
         Step.BATTERY -> getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
     }
 
+    private val askedOnce = mutableSetOf<String>()
+
+    /**
+     * A7: pide un permiso; si ya se denegó y Android no volverá a preguntar, abre los ajustes de la app
+     * (antes el botón dejaba de hacer nada).
+     */
+    private fun askPermission(perm: String) {
+        if (perm in askedOnce && !shouldShowRequestPermissionRationale(perm)) {
+            startActivity(
+                Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(android.net.Uri.fromParts("package", packageName, null)),
+            )
+        } else {
+            askedOnce += perm
+            requestPermissions(arrayOf(perm), 1)
+        }
+    }
+
     private fun next() {
         var s = step
         do {
@@ -180,14 +198,14 @@ class WizardActivity : Activity() {
                 "Cuando alguien intente entrar en tu PC, te avisaremos con una notificación para que lo apruebes o lo rechaces. " +
                     "Sin este permiso no te enterarías.",
                 if (done(step)) "Continuar" else "Permitir avisos",
-                { if (done(step)) next() else requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) },
+                { if (done(step)) next() else askPermission(Manifest.permission.POST_NOTIFICATIONS) },
             )
             Step.LOCAL_NETWORK -> page(
                 "Tu red Wi-Fi",
                 "El móvil habla con tu PC directamente por tu red local, sin pasar por Internet. " +
                     "Android pide permiso para comunicarse con otros dispositivos de tu red.",
                 if (done(step)) "Continuar" else "Permitir red local",
-                { if (done(step)) next() else requestPermissions(arrayOf(LOCAL_NETWORK), 1) },
+                { if (done(step)) next() else askPermission(LOCAL_NETWORK) },
             )
             Step.BATTERY -> page(
                 "Siempre preparado",

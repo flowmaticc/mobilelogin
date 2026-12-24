@@ -32,6 +32,16 @@ def from_ctl():
 
 
 def main():
+    try:
+        return run()
+    except (GLib.Error, subprocess.CalledProcessError, OSError, KeyError, ValueError) as e:
+        # Un mensaje claro y salida con error (systemd reintenta); sin traza, que haría saltar el
+        # informe de «error del sistema» de Ubuntu en cada reintento.
+        print(f"mobilelogin-mdns: no se pudo anunciar el equipo: {e}", file=sys.stderr, flush=True)
+        return 1
+
+
+def run():
     p = argparse.ArgumentParser()
     p.add_argument("--id")
     p.add_argument("--pin")

@@ -2,7 +2,7 @@
 
 Si el usuario pide «revisa qué tenemos pendiente», leer:
 
-- [docs/propuestas.md](docs/propuestas.md): auditoría, propuestas e ideas. **Nada está implementado.**
+- [docs/propuestas.md](docs/propuestas.md): auditoría, propuestas e ideas. **Casi nada está implementado (lo hecho lleva ✅).**
   El orden sugerido y lo pendiente están en el apartado 11.
 - [docs/maqueta/app-movil.html](docs/maqueta/app-movil.html): maqueta del rediseño de la app móvil.
 

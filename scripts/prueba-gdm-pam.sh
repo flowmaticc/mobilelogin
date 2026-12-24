@@ -14,8 +14,10 @@ d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 cp -a /etc/pam.d "$d/orig"; rm -f "$d"/orig/*.orig-mobilelogin
 cp -a "$d/orig" "$d/pam"; mount --bind "$d/pam" /etc/pam.d
 # El guion exige que exista el módulo; si no está instalado, se simula dentro de este espacio.
-if ! ls /usr/lib/*/security/pam_mobilelogin.so >/dev/null 2>&1; then
-  sec=$(dirname "$(ls /usr/lib/*/security/pam_unix.so | head -n1)"); mount -t tmpfs tmpfs "$sec"; : > "$sec/pam_mobilelogin.so"
+# (Debian/Ubuntu: /usr/lib/<arquitectura>/security; Fedora, RHEL y openSUSE: /usr/lib64/security.)
+if ! ls /usr/lib/*/security/pam_mobilelogin.so /usr/lib64/security/pam_mobilelogin.so >/dev/null 2>&1; then
+  sec=$(dirname "$(ls /usr/lib/*/security/pam_unix.so /usr/lib64/security/pam_unix.so 2>/dev/null | head -n1)")
+  mount -t tmpfs tmpfs "$sec"; : > "$sec/pam_mobilelogin.so"
 fi
 fallos=0
 chk(){ if [[ "$2" == "$3" ]]; then echo "OK   $1"; else echo "FALLA $1 (obtenido: $3; esperado: $2)"; fallos=1; fi; }
@@ -58,4 +60,34 @@ chk "G6 el comentario sobrevive a on y off" 1 "$(grep -c '^# prueba antes con pa
 # G7: tras «off» no quedan copias .orig-mobilelogin
 reset; sh $G on all >/dev/null 2>&1; sh $G off all >/dev/null 2>&1
 chk "G7 sin copias .orig tras off" 0 "$(ls /etc/pam.d | grep -c 'orig-mobilelogin')"
-exit $fallos
+
+# R1: un «sufficient» antes de la línea de contraseña puede saltarse el móvil: strict se rechaza
+# (se inserta antes de la línea de contraseña, sea «@include common-auth» o «auth include system-auth»)
+reset; awk '!d && ($0 ~ /^@include[[:blank:]]+common-auth/ || $0 ~ /^auth[[:blank:]]+(include|substack)[[:blank:]]/) {print "auth sufficient pam_permit.so"; d=1} {print}' /etc/pam.d/sudo > "$d/sudo.r1" && cat "$d/sudo.r1" > /etc/pam.d/sudo
+sh $G strict sudo >/dev/null 2>&1; rc=$?
+chk "R1 strict con un sufficient previo devuelve error" si "$([[ $rc -ne 0 ]] && echo si || echo no)"
+chk "R1 sudo sigue sin línea del móvil" 0 "$(grep -c '^[^#]*pam_mobilelogin' /etc/pam.d/sudo)"
+# R1: con @include common-auth, strict lo convierte en substack y off lo deja idéntico
+reset; if grep -q '^@include common-auth' /etc/pam.d/sudo; then
+  sh $G strict sudo >/dev/null 2>&1
+  chk "R1 @include pasa a substack" 1 "$(grep -c '^auth[[:blank:]]*substack[[:blank:]]*common-auth' /etc/pam.d/sudo)"
+  chk "R1 ya no queda @include common-auth" 0 "$(grep -c '^@include common-auth' /etc/pam.d/sudo)"
+  sh $G off sudo >/dev/null 2>&1
+  chk "R1 off devuelve sudo a su forma original" si "$(iguales)"
+fi
+
+# R2: strict solo en sudo avisa de que polkit permite quitarlo con la contraseña; en los dos, no avisa
+reset; aviso=$(sh $G strict sudo 2>&1 >/dev/null | grep -c 'mismo modo')
+chk "R2 aviso con strict solo en sudo" 1 "$aviso"
+aviso=$(sh $G strict polkit 2>&1 >/dev/null | grep -c 'mismo modo')
+chk "R2 sin aviso con strict en sudo y polkit" 0 "$aviso"
+
+# U2: sin móvil activo, strict avisa (se simula mobilelogin-ctl sin móviles)
+reset; mkdir -p "$d/ctl"; printf '#!/bin/sh\necho "No hay móviles emparejados."\n' > "$d/ctl/mobilelogin-ctl"; chmod +x "$d/ctl/mobilelogin-ctl"
+aviso=$(PATH="$d/ctl:$PATH" sh $G strict all 2>&1 >/dev/null | grep -c 'ningún móvil')
+chk "U2 aviso de strict sin móviles vinculados" 1 "$aviso"
+printf '#!/bin/sh\necho "abc  Pixel  usuario jose  activo  emparejado hoy  atestación: ok"\n' > "$d/ctl/mobilelogin-ctl"
+reset; aviso=$(PATH="$d/ctl:$PATH" sh $G strict all 2>&1 >/dev/null | grep -c 'ningún móvil')
+chk "U2 sin aviso con un móvil activo" 0 "$aviso"
+
+[[ $fallos -eq 0 ]] && echo "TODO CORRECTO" || { echo "HAY FALLOS"; exit 1; }

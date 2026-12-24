@@ -25,6 +25,8 @@ object Hub {
         val code: String,
         val hostName: String,
         val deadline: Long = 0L,
+        /** De dónde viene el intento (p. ej. la IP de quien entra por SSH), si el PC lo dice. */
+        val origin: String? = null,
     )
 
     /** Conexión abierta con cada PC, por host_id. */
@@ -54,6 +56,12 @@ object Hub {
         }
 
     val pending = ConcurrentHashMap<String, Pending>()
+
+    /** Red local (Wi-Fi o Ethernet) que usa el servicio; la vinculación la usa también (A6). */
+    @Volatile var lan: android.net.Network? = null
+
+    /** Pantallas de aprobación abiertas ahora mismo: una segunda solicitud va a la notificación (A1). */
+    @Volatile var approvalsOpen = 0
 
     /**
      * Código QR escaneado por el asistente, para que la pantalla principal ofrezca vincular.
@@ -148,7 +156,7 @@ object Hub {
      * Envía la decisión al PC que la pidió. Aprobar exige la firma biométrica ya hecha;
      * rechazar se firma con la clave de conexión (no concede nada, así no hace falta la huella).
      */
-    fun reply(ctx: Context, requestId: String, approve: Boolean, authSignature: String? = null) {
+    fun reply(ctx: Context, requestId: String, approve: Boolean, authSignature: String? = null, notMe: Boolean = false) {
         val p = pending.remove(requestId) ?: return
         Notifications.cancelRequest(ctx, requestId)
         val signature = if (approve) {
@@ -165,7 +173,10 @@ object Hub {
                 .put("decision", if (approve) "approve" else "deny")
                 .put("signature", signature),
         )
-        note(if (approve) "Aprobado en ${p.hostName} (código ${p.code})" else "Rechazado en ${p.hostName} (código ${p.code})")
+        // «No he sido yo»: además del rechazo, se avisa al PC para que lo anote (un PC antiguo lo ignora).
+        if (notMe && !approve) l.send(JSONObject().put("type", "report").put("request_id", requestId))
+        // A4: esto solo dice que se ENVIÓ; que el PC la aceptó lo anota «decision_result» al llegar.
+        note(if (approve) "Aprobación enviada a ${p.hostName} (código ${p.code})" else "Rechazo enviado a ${p.hostName} (código ${p.code})")
     }
 
     /** El PC ya no necesita la respuesta (se entró con la contraseña u otro móvil respondió). */

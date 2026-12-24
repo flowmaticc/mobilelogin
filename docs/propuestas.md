@@ -1,35 +1,7 @@
 # Propuestas e ideas (sesión del 2026-12-22)
 
-Documento único de análisis y propuestas. **Nada de esto está implementado: no se ha cambiado
-código.** Los hallazgos salen de leer el código salvo que se diga que se probaron.
-
-## ⚠️ Limpieza pendiente (hacer desde el PC)
-
-- [ ] Borrar los archivos de las releases antiguas.
-- [ ] Borrar las ramas que ya no hacen falta.
-
-**Releases antiguas (v0.2.6 a v0.3.2):** se quiso borrar sus archivos conservando las releases.
-No se pudo desde la sesión (GitHub devuelve 403). Se hace desde el PC con `gh`:
-
-```bash
-R=flowmaticc/mobilelogin
-for tag in v0.3.2 v0.3.1 v0.3.0 v0.2.8 v0.2.7 v0.2.6; do
-  gh release view "$tag" --repo "$R" --json assets --jq '.assets[].name' |
-  while read -r f; do
-    gh release delete-asset "$tag" "$f" --repo "$R" --yes </dev/null
-  done
-done
-```
-
-**Ramas (2026-12-22):** la PR #24 ya está fusionada y todo el trabajo está en `main`. Falta borrar
-las ramas antiguas (desde la sesión da 403). Desde el PC, en el repositorio; `--merged` hace que
-solo liste las ya incluidas en `main`:
-
-```bash
-git checkout main && git pull && git fetch --prune
-git branch -r --merged origin/main --format='%(refname:lstrip=3)' | grep -vxE 'main|HEAD' |
-  xargs -r git push origin --delete
-```
+Documento único de análisis y propuestas. **Casi nada de esto está implementado: lo hecho se marca con ✅
+(R1, R2, R7, U1, U2 y U3 el 2026-12-23, y el bloque 2).** Los hallazgos salen de leer el código salvo que se diga que se probaron.
 
 ## Índice
 
@@ -43,7 +15,7 @@ git branch -r --merged origin/main --format='%(refname:lstrip=3)' | grep -vxE 'm
 8. [Versiones y actualizaciones](#8-versiones-y-actualizaciones)
 9. [Otros dispositivos (solo idea)](#9-otros-dispositivos-solo-idea)
 10. [Demo del rediseño del móvil](#10-demo-del-rediseño-del-móvil)
-11. [Pendiente y orden sugerido](#11-pendiente-y-orden-sugerido)
+11. [Orden de trabajo](#11-orden-de-trabajo-único-para-este-documento-y-la-hoja-de-ruta)
 
 ## 1. Principio: decide el usuario
 
@@ -73,13 +45,13 @@ modo. No sustituye a una auditoría externa.
 
 | # | Gravedad | Hallazgo | Comprobado |
 | --- | --- | --- | --- |
-| R1 | Alta, depende de la configuración | El modo estricto se puede saltar en Debian/Ubuntu si hay un `sufficient` en `common-auth` | Sí, con servicios PAM de prueba |
-| R2 | Alta | Modo estricto en `sudo` sin polkit: se desactiva desde las ventanas de administrador solo con la contraseña | Por lectura |
+| R1 ✅ | Alta, depende de la configuración | El modo estricto se puede saltar en Debian/Ubuntu si hay un `sufficient` en `common-auth` | Sí, con servicios PAM de prueba |
+| R2 ✅ | Alta | Modo estricto en `sudo` sin polkit: se desactiva desde las ventanas de administrador solo con la contraseña | Por lectura |
 | R3 | Media | Tras autorizar una vez, polkit no vuelve a preguntar durante unos minutos | Por lectura |
 | R4 | Media | Un proceso del usuario puede quitar sus móviles sin contraseña y dejarle sin `sudo` | Por lectura |
-| R5 | Media | La solicitud no muestra la orden que se va a ejecutar | Por lectura |
+| R5 ✅ | Media | El móvil recibe usuario, equipo, servicio y código. Con `sudo` no ve la orden. **Decisión (2026-12-23):** PAM no da la orden de forma fiable en la fase de autenticación, así que no se enseña. Sí se comprueba siempre el código: va en el título de la huella (`Aprobar acceso · CÓDIGO`), en la pantalla y en la notificación, junto con el servicio y, si lo hay, el origen | Por lectura |
 | R6 | Información | Las actualizaciones automáticas instalan como root lo que firme la clave del proyecto, sin huella | Por lectura |
-| R7 | Baja | Nombres de usuario con `@`, `\` o `$` (dominios) no pueden usar el móvil | Por lectura |
+| R7 ✅ | Baja | Nombres de usuario con `@` o `$` (dominios) no podían usar el móvil. Corregido, hasta 64 caracteres; `\` sigue sin admitirse | Por lectura |
 
 **R1.** `add_line` (`packaging/mobilelogin-gdm`) pone la línea obligatoria después de la de la
 contraseña. Si es `auth include X` la convierte en `substack`, pero `@include common-auth` se
@@ -311,18 +283,18 @@ No reproducidos en un PC ni en un móvil. U5 lo observó el usuario.
 
 | # | Qué pasa | Propuesta |
 | --- | --- | --- |
-| U1 | La app dice que, si pierdes el móvil, entres por la consola y elijas «Solo contraseña». Con `sudo` y polkit en modo estricto no se puede: ambos piden el móvil. Solo queda el modo de recuperación, como dice bien `modo-estricto.md` | Corregir la nota de «Dónde se usa» y el diálogo de activación |
-| U2 | Se puede activar «Contraseña y móvil» sin ningún móvil vinculado o conectado, desde la app o la terminal | Avisar de que se perderá el acceso ya, y pedir confirmación |
-| U3 | Al quitar el último móvil, la app dice «Podrás volver a añadirlo cuando quieras». En modo estricto, añadir uno exige el móvil | Aviso específico en ese caso |
-| U4 | En modo estricto, si el móvil no está conectado en ese instante (tarda hasta 60 s en reconectar en segundo plano), se deniega sin esperar | Esperar un tiempo a que conecte |
+| U1 ✅ | La app dice que, si pierdes el móvil, entres por la consola y elijas «Solo contraseña». Con `sudo` y polkit en modo estricto no se puede: ambos piden el móvil. Solo queda el modo de recuperación, como dice bien `modo-estricto.md` | Corregir la nota de «Dónde se usa» y el diálogo de activación |
+| U2 ✅ | Se puede activar «Contraseña y móvil» sin ningún móvil vinculado o conectado, desde la app o la terminal | Avisar de que se perderá el acceso ya, y pedir confirmación |
+| U3 ✅ | Al quitar el último móvil, la app dice «Podrás volver a añadirlo cuando quieras». En modo estricto, añadir uno exige el móvil | Aviso específico en ese caso |
+| U4 ✅ | En modo estricto, si el móvil no está conectado en ese instante (tarda hasta 60 s en reconectar en segundo plano), se deniega sin esperar | Esperar un tiempo a que conecte **Corregido en el código (2026-12-23):** en «contraseña y móvil» el PC espera hasta 12 s (`--connect-grace`) a que reconecte un móvil vinculado; probado en la VM. |
 
 ### Seguridad
 
 | # | Gravedad | Qué pasa | Propuesta |
 | --- | --- | --- | --- |
-| S1 | Alta | SSH en «Móvil o contraseña»: la línea del móvil va antes de la contraseña, así que quien intente entrar por SSH con tu usuario hace sonar tu móvil **sin saber la contraseña**, y si apruebas, entra. La solicitud dice «sshd» y no muestra desde dónde | Para SSH, ofrecer solo «contraseña y móvil», o avisar; mostrar la IP de origen |
-| S2 | Media | Quien fotografíe el QR de vinculación antes que tú (5 minutos) puede vincular su móvil a tu usuario. El PC no pide confirmar cuál se ha vinculado | Confirmar en el PC un código que muestre el móvil |
-| S3 | Información | Las solicitudes repetidas pueden llevar a aprobar por cansancio | Limitar la frecuencia y ofrecer «No he sido yo» |
+| S1 ✅ | Alta | SSH en «Móvil o contraseña»: la línea del móvil va antes de la contraseña, así que quien intente entrar por SSH con tu usuario hace sonar tu móvil **sin saber la contraseña**, y si apruebas, entra. **Corregido a medias:** la solicitud muestra la IP de origen (`PAM_RHOST` → demonio → móvil) y el script y la app avisan al elegir ese modo en SSH. No se prohíbe el modo, solo se avisa y se recomienda «Contraseña y móvil» | Probado con `prueba-fase1.sh` (PC) |
+| S2 ✅ | Media | Quien fotografíe el QR de vinculación antes que tú (5 minutos) puede vincular su móvil a tu usuario. **Variante hecha:** al vincular, la app de escritorio pregunta «¿Es tu móvil?» (con «No lo reconozco: quitarlo») y el PC avisa a los demás móviles del usuario. No se añadió el código de 6 cifras en el móvil: el QR es de un solo uso, así que si otro lo usa primero, tu móvil recibe el error de «QR ya usado» | Por lectura; la app de escritorio sin probar con la interfaz |
+| S3 ✅ | Información | Las solicitudes repetidas pueden llevar a aprobar por cansancio. **Hecho:** botón «No he sido yo» (pantalla y notificación; se anota en el PC como `request_reported` y sale en «Actividad») y límite de 10 solicitudes por minuto y usuario (`--rate-limit`; pasado el límite se pide la contraseña sin molestar al móvil) | Probado con `prueba-fase1.sh`; la parte Kotlin sin compilar |
 
 S1 requiere que SSH admita contraseña o `keyboard-interactive`.
 
@@ -330,14 +302,21 @@ S1 requiere que SSH admita contraseña o `keyboard-interactive`.
 
 | # | Qué pasa | Dónde |
 | --- | --- | --- |
-| A1 | Con la app a la vista, una segunda solicitud mientras se muestra otra no aparece: la pantalla no atiende el nuevo aviso y no hay notificación | `ApprovalActivity`, `LinkService.onRequest` |
-| A2 | Si la pantalla de aprobación se gira o se recrea, no vuelve a pedir la huella y no hay forma de aprobar | `ApprovalActivity` (`asked`) |
-| A3 | Cualquier interrupción de la huella (tiempo, bloqueo por intentos, salir) se envía como **rechazo** | `ApprovalActivity.ask` |
-| A4 | Anota «Aprobado» antes de que el PC lo confirme; si el envío falla, no se avisa | `Hub.reply`, `Link.send` |
-| A5 | Sin permiso de cámara, sugiere abrir el QR con la cámara del sistema, que la app no admite y la app del PC desaconseja | `ScanActivity` |
-| A6 | Al vincular no se fuerza la Wi-Fi como en la conexión normal: en una Wi-Fi sin Internet puede salir por datos y fallar | `MainActivity.pair` |
-| A7 | Si se deniega dos veces un permiso, el botón del asistente deja de hacer nada | `WizardActivity` |
-| A8 | Cualquier rechazo al conectar detiene los reintentos hasta reiniciar el servicio de la app | `LinkService.Worker` |
+| A1 ✅ | Con la app a la vista, una segunda solicitud mientras se muestra otra no aparece: la pantalla no atiende el nuevo aviso y no hay notificación | `ApprovalActivity`, `LinkService.onRequest` **Corregido en el código (2026-12-23):** con una pantalla de aprobación abierta, la nueva solicitud va a la notificación. |
+| A2 ✅ | Si la pantalla de aprobación se gira o se recrea, no vuelve a pedir la huella y no hay forma de aprobar | `ApprovalActivity` (`asked`) **Corregido en el código (2026-12-23):** la huella se vuelve a pedir al recrear la pantalla y hay un botón «Usar la huella». |
+| A3 🔧 | Cualquier interrupción de la huella (tiempo, bloqueo por intentos, salir) se enviaba como **rechazo**. **Visto en el uso real el 2026-12-23:** 4 solicitudes de `gdm-password` seguidas con `request_denied` del A7 («la notificación se cierra muy rápido»). Corregido en el código (`onInterrupted`: solo el botón «Rechazar» rechaza; si se interrumpe, la solicitud sigue pendiente y la notificación se repone sin abrir la pantalla sola). Falta compilarlo en la CI y probarlo en el móvil | `ApprovalActivity.ask`, `Biometric.kt` |
+| A4 ✅ | Anota «Aprobado» antes de que el PC lo confirme; si el envío falla, no se avisa | `Hub.reply`, `Link.send` **Corregido en el código (2026-12-23):** la nota dice «enviada»; «aceptada» solo la anota la respuesta del PC. |
+| A5 ✅ | Sin permiso de cámara, sugiere abrir el QR con la cámara del sistema, que la app no admite y la app del PC desaconseja | `ScanActivity` **Corregido en el código (2026-12-23):** sin permiso de cámara se ofrece abrir los ajustes de la app, no la cámara del sistema. |
+| A6 ✅ | Al vincular no se fuerza la Wi-Fi como en la conexión normal: en una Wi-Fi sin Internet puede salir por datos y fallar | `MainActivity.pair` **Corregido en el código (2026-12-23):** la vinculación usa la misma Wi-Fi que el servicio (`Hub.lan`). |
+| A7 ✅ | Si se deniega dos veces un permiso, el botón del asistente deja de hacer nada | `WizardActivity` **Corregido en el código (2026-12-23):** si se denegó y Android no vuelve a preguntar, el botón abre los ajustes de la app. |
+| A8 ✅ | Cualquier rechazo al conectar detiene los reintentos hasta reiniciar el servicio de la app | `LinkService.Worker` **Corregido en el código (2026-12-23):** solo un rechazo «revocado» o «desconocido» detiene los reintentos; el resto se reintenta con espera. |
+
+### Fallos vistos en el uso real (2026-12-23)
+
+| # | Qué pasa | Estado |
+| --- | --- | --- |
+| V1 | `mobilelogin-mdns` se reiniciaba cada 5 s desde la 0.3.1 (465 veces en este PC): `DynamicUser=yes` hace que el bus del sistema de Ubuntu 26.04 cierre la conexión. Sin anuncio mDNS el móvil no encuentra el PC por nombre, y cada fallo dejaba una traza que puede disparar el aviso de «error del sistema». Reproducido en la VM | ✅ corregido en el código (`User=nobody`, mensaje claro sin traza); falta publicarlo |
+| V2 | Las 4 solicitudes de `gdm-password` rechazadas «por el móvil» sin que el usuario tocara nada, y el diálogo de polkit con «Acceso rechazado en el móvil» (informes de problemas del sistema) | Es A3: corregido en el código; falta CI y prueba en el móvil |
 
 ### Mejoras de uso
 
@@ -381,6 +360,33 @@ volver a abrirla. La causa se ve en el código:
 4. El indicador del dock se reinicia solo al detectar el cambio.
 
 Hay que comprobarlo con `.deb` y `.rpm`, actualizando con la app abierta.
+
+### A9. El punto gris sobre el icono de la app está siempre
+
+Pedido por el usuario el 2026-12-23 (captura: el punto de notificación sobre el icono, en la
+carpeta del launcher). Debería salir **solo cuando haya un PC conectado, y en verde**.
+
+**Qué se sabe (2026-12-24, comprobado con `dumpsys notification`):**
+- En el Samsung A7 (app 0.3.3) solo hay **una notificación activa**: la permanente de «conexión», cuyo
+  canal tiene el punto desactivado. **No hay solicitudes huérfanas**: el diagnóstico del 2026-12-23
+  (tres «solicitudes huérfanas») era un error, porque esas líneas eran del historial de notificaciones
+  del sistema, no de avisos activos.
+- El **Pixel** (el del punto de la captura) no estaba conectado, así que **la causa del punto en el
+  Pixel no está confirmada**. Candidatas: la notificación «Actualización lista» o un aviso del PC,
+  que iban en el canal «actualizaciones» con el punto activado, o el propio comportamiento del launcher
+  con la notificación permanente. Para saberlo: con el punto visible, `adb shell dumpsys notification
+  --noredact | grep NotificationRecord | grep mobilelogin`.
+
+**Hecho en el código (probado en los emuladores de Android 10 y 16, no en el Pixel):**
+1. Los avisos de la app (actualización lista, móvil nuevo) van a un canal nuevo `avisos-app` **sin punto**; el canal
+   antiguo `actualizaciones` se borra (Android no deja cambiar su punto).
+2. La notificación permanente usa el canal `conexion-ok` (importancia baja, color verde) con un PC conectado,
+   y `conexion` (mínima, gris, sin icono en la barra) sin ninguno.
+3. Se cancelan los avisos de solicitud que ya no están pendientes (red de seguridad; no era la causa del punto).
+
+**Límites de Android:** un servicio en primer plano tiene que mostrar una notificación mientras vive; el color
+y la forma del punto los decide el launcher (en el Pixel sale del icono y no se puede forzar a verde). Con las
+solicitudes pendientes de verdad sí es normal que haya punto.
 
 ### Avisos sobre el móvil (no bloquean)
 
@@ -523,15 +529,33 @@ https://claude.ai/artifact/BCH5ZKS6y1F1zBAGPoa81Z (pulsar **Play**).
   vinculación confirmado en el PC, «Probar ahora» y registro de «No he sido yo».
 - En Ajustes muestra la actualización por el PC y, si no responde, desde GitHub.
 
-## 11. Pendiente y orden sugerido
+## 11. Orden de trabajo (único para este documento y la hoja de ruta)
 
-1. **No dejar a nadie fuera:** R1, R2, U1–U4 y las reglas del apartado 8.
-2. **Acceso de terceros:** S1 (SSH) y S2 (QR).
-3. **Cada aprobación:** A1–A4.
-4. Actualizaciones (apartado 8), U5 y rediseño.
-5. Root protegido, fases 2 y 3, y Bluetooth.
+Orden pensado por dependencias: lo que cambia el protocolo va después de la compatibilidad N/N-1;
+lo que toca la misma pantalla o el mismo fichero va en el mismo bloque; lo que exige una
+recuperación probada va después de las actualizaciones con vuelta atrás. Estado: ⬜ por hacer ·
+🔧 en curso · ✅ hecho. Los números entre paréntesis (2.3, 3.1…) son los de
+[hoja-de-ruta.md](hoja-de-ruta.md).
 
-La hoja de ruta general está en [hoja-de-ruta.md](hoja-de-ruta.md).
+| Bloque | Qué | Por qué en este lugar |
+| --- | --- | --- |
+| **1** ✅ | **No dejar a nadie fuera, solo en el PC** (hecho el 2026-12-23, sin publicar aún; probado en la VM con `prueba-gdm-pam.sh` y `cargo test`): R1, R2, R7, U1, U2, U3 | No cambia el protocolo ni la app del móvil; los cuatro tocan `mobilelogin-gdm` y los diálogos de la app de escritorio, así que se hacen juntos |
+| **2** ✅ | **Compatibilidad de protocolo N y N-1** (hecho el 2026-12-23; `cargo test` y `clippy` en la VM, la parte Kotlin la compila la CI y no está probada en un móvil): el PC ignora un mensaje desconocido sin cerrar la conexión (`FromPhone::Unknown`); rango de protocolo admitido `MIN_PROTOCOL_VERSION`..`PROTOCOL_VERSION` en el PC y la app; `min_app_version_code` en `apk.json` (paquete firmado, `MIN_APP_VERSION_CODE` en `stage.sh`): con una app más antigua el PC no deja aprobar pero sí actualizar, y marca la oferta con `required`. **Queda para los bloques 7 y 8:** mostrar los estados «al día / disponible / necesaria» en la app de escritorio y en la del móvil; aviso al móvil antes de actualizar si un PC suyo está dos protocolos atrás | Hay que tenerla antes de añadir mensajes nuevos al protocolo |
+| **3** 🔧 | **Datos de cada solicitud y de la vinculación** (2026-12-23): hechos R5, S1, S2 (variante), S3 y el aviso de móvil nuevo (probado el lado del PC en la VM con `prueba-fase1.sh`, `cargo test` y `clippy`; la parte Kotlin y la de la app de escritorio no están probadas con la interfaz). **Falta:** avisos no bloqueantes de parche de seguridad antiguo y de certificado revocado después de vincular (necesitan leer la atestación, `attest.rs`, y repetir la consulta de revocación), y el resto de la tabla de avisos | Todos añaden campos a la solicitud o al emparejamiento; hacerlos por separado obligaría a subir el protocolo varias veces |
+| **4** 🔧 | **App Android: fallos y detección del PC** (2026-12-23): hechos en el código A1–A8, U4 y A9 (avisos huérfanos fuera y notificación verde con un PC conectado). U4 y el PC, probados en la VM con `prueba-fase1.sh` y `prueba-pam.sh`; **el Kotlin compila y se probó en emuladores de Android 10 y 16** (ver el bloque 9); falta probarlo en el Pixel y el A7. **Falta:** 3.1 (medir y mejorar la detección inmediata, necesita la APK nueva en el Pixel y el A7) y las mejoras de uso del móvil (resultado claro de la solicitud, «Reintentar», resaltar de qué PC es cada solicitud) | Todo cae en `LinkService`, `ApprovalActivity`, `Hub` y `MainActivity`; A8 y 3.1 son el mismo bucle de reintentos |
+| **5** 🔧 | **Actualizaciones** (2026-12-23): hecho en el PC y probado en la VM con `scripts/prueba-actualizador.sh` (órdenes de pega, 18 comprobaciones) y `prueba-firma.sh`: el actualizador guarda el paquete que funcionó (`/var/lib/mobilelogin/update/last-good`, también desde `install.sh`), comprueba que `mobilelogind` arranca y responde tras instalar, **vuelve a la versión anterior** si no, no reinstala una versión que ya falló, no actualiza solo con «contraseña y móvil» activado y sin copia previa, y con el PC sin Internet reintenta a los 10 minutos (salida 75) en vez de esperar 6 h; el temporizador busca 5 min tras arrancar (+5 de margen al azar). **U5 hecho en el código** (franja «se ha actualizado» con botón Reiniciar que conserva la página y no reinicia con un diálogo abierto; el indicador del dock se relanza solo), sin probar con la interfaz. **Falta:** el móvil se actualiza desde GitHub (comprobar Ed25519 en Android 10), probar con un `.deb` real que la app abierta muestra la franja, y la prueba de actualizar el paquete real con una versión mala | La vuelta atrás es imprescindible antes del modo estricto ampliado; U5 depende de que el PC sepa que cambió la versión |
+| **6** ✅ | **Limpieza de releases y ramas y notas antiguas** (hecho el 2026-12-23): notas de v0.2.5 a v0.1.0 en `CHANGELOG.md`; borrados los archivos de las releases v0.2.6 a v0.3.2 (las releases y la v0.3.3 se conservan) y las 14 ramas remotas, que estaban fusionadas en `main`. Queda solo `main` | Borrar los archivos de las releases antiguas solo es seguro cuando el paquete anterior queda guardado en el PC (bloque 5) |
+| **7** ✅ | **App de escritorio** (2026-12-23): listas de móviles y actividad sin parpadeo (solo se rehacen si cambian o cada minuto); «Todo en orden» mira también los móviles y el modo estricto («Falta vincular un móvil», «Ningún móvil conectado»); el historial dice «acceso denegado» (y no «se pidió la contraseña») en los sitios con «contraseña y móvil»; botón **Probar ahora** (solicitud de prueba por `pkexec mobilelogin-ctl test`). Arranca y corre 16 s sin errores de Python en Broadway con un bus de sesión privado. **Decidido no hacer:** seguir el tema del sistema (la decisión del 2026-12-22 es un solo tema Ubuntu oscuro) y traducir (la app es solo en español). **Queda para probar en un PC con escritorio:** `pkexec` y el servicio reales, y los estados «al día / disponible / necesaria» del móvil, que piden que el PC guarde el código de versión de cada móvil (hoy guarda solo el nombre) | Aprovecha los avisos del bloque 3 y el estado de actualización del bloque 5 |
+| **8** 🔧 | **Rediseño de la app del móvil** (2026-12-23): hechos en el código los alias por PC (se pone con pulsación larga en la tarjeta; solo en el móvil; no igual al nombre ni al alias de otro PC), la lista «Por aprobar» en la pantalla principal, el botón «Reintentar» con las pistas de conexión y el alias en la pantalla de aprobación. **Falta**, y necesita poder compilar y ver la app en un móvil: las cuatro secciones con barra inferior (Resumen, Mis PC, Actividad, Ajustes), el estilo de la app de escritorio, «Ajustes» con la actualización por el PC o por GitHub y el resultado enviado/aceptado/fallido en cada respuesta | Necesita los bloques 3, 4 y 5; el rediseño es lo último que se toca en la app |
+| **9** 🔧 | **Pruebas con móvil** (2026-12-24): con el SDK de Android en el disco WD Red se compila la APK y se prueba en emuladores de Android 10 y 16 contra un servicio de pruebas (`scripts/emulador/`): aprobar con huella, origen, A1, A2, A3, A4, «No he sido yo», alias, aviso de móvil nuevo, A8 y los canales de aviso; **21 comprobaciones correctas en Android 10** y las equivalentes en Android 16. En la VM pasan `prueba-fase1.sh`, `prueba-pam.sh`, `prueba-gdm-pam.sh`, `prueba-pam-fallos.sh`, `prueba-red-team-dinamica.sh`, `prueba-actualizador.sh` y `prueba-firma.sh`. **Falta, con móvil real o PC con escritorio:** ver [pruebas-reales.md](pruebas-reales.md) (GDM y bloqueo reales, sudo/polkit/ssh con móvil, la causa del punto gris en el Pixel, U5 con un `.deb` real, pruebas 48 y 54) | Probar una vez, con todo lo anterior hecho, en lugar de repetir |
+| **10** 🔧 | **Análisis línea a línea** (2026-12-24): [instalacion-y-resto.md](analisis/instalacion-y-resto.md). 4.1 completo (I1 `pre-remove` podía dejar sudo roto, I2 token de GNOME, I3, I4 `curl` solo HTTPS: corregidos y probados con `prueba-preremove.sh`); 4.2, 4.3 y 4.4 **parciales** y 4.5 sin hacer (el documento dice qué se leyó y qué no). De paso, **el punto 7.1 ya estaba hecho** en el código (manifiesto cerrado, enlace solo en depuración, toques tapados, aviso de depuración USB). Pendiente: `Updater.kt`, `Keys.kt`, `Link.kt`, relectura de `mobilelogin-settings` y `phone-sim`/CI | Se hace sobre el código ya cambiado; `android/` el último y más grande |
+| **11** 🔧 | **Root protegido, fase 2** (2026-12-24): hecha la **comprobación de seguridad de solo lectura** (`mobilelogin-gdm diag`, sección «Comprobación de seguridad» en «Dónde usar el móvil»: R1, sudo y polkit, contraseña de root, `NOPASSWD`, `timestamp_timeout`, reglas de polkit, SSH como root, grupos `docker`/`lxd`/`disk`, LUKS, Secure Boot, actualizaciones automáticas), con avisos que no cambian nada. **No hecho a propósito:** los interruptores que *modifican* el sistema (bloquear root, `visudo`, `sshd_config`, grupos) y la opción de pedir el móvil en el inicio de sesión (3.3): cada uno puede dejar el equipo sin acceso, piden **probar el modo de recuperación en cada distribución** (hoy no está probado en ninguna, ver 3.5) y la decisión 3.3 es del usuario. Las opciones R3, R4 y R6 siguen sin hacer | Exige R1/R2/U1–U4 corregidos, vuelta atrás probada (5) y recuperación comprobada (9) |
+| **12** 🔧 | **Otras distribuciones y publicación** (2026-12-24): `scripts/distros/probar-distro.sh DISTRO` arranca una imagen cloud (**sin escritorio**) con QEMU/KVM en el disco WD Red, compila dentro, construye e instala el paquete, comprueba el servicio y SELinux, recorre `mobilelogin-gdm` y `diag`, desinstala y pasa `prueba-pam.sh`, `prueba-gdm-pam.sh` y `prueba-pam-fallos.sh`. **Debian 13 (.deb, apt) y Fedora 44 (.rpm, SELinux Enforcing): todo correcto** (18 + 22 + 4 y 18 + 19 + 4 comprobaciones; servicio activo; sin avisos SELinux; sin líneas PAM tras desinstalar). Arregló de paso 3 fallos de las pruebas en Fedora (rutas `lib64` y `auth include system-auth`) y mostró que en Debian `useradd` no está en el PATH del usuario. **Falta:** variantes con escritorio (GDM real, bloqueo, KDE/Kubuntu), openSUSE y Arch, el repositorio firmado con GPG (APT/DNF), móvil fuera de la red local, mDNS propio sin avahi, y toda la publicación oficial en Debian (apartado 5 de la hoja de ruta: paquete fuente `debian/`, compilar sin red con los crates de la distro, quitar el actualizador, la APK y el cortafuegos del paquete, `lintian`, ITP y patrocinador): son decisiones y trámites externos | Se hace con el código ya estable y analizado |
+| **13** ⬜ | **Root protegido, fase 3 (TPM) y Bluetooth** — no empezado: ambos son prototipos aparte que piden hardware (TPM 2.0, Bluetooth en PC y móvil) y una decisión tuya sobre si merecen la pena (Bluetooth añade superficie de ataque; el TPM solo detecta, no impide) | Prototipos aparte, a decidir |
+| **14** 🔧 | **Al final:** 7.1 (endurecer la app contra peticiones falsas) **ya estaba hecho** en el código (ver bloque 10). **7.2, la auditoría red team externa e independiente, no la puede hacer este trabajo:** hace falta alguien ajeno. La matriz de 75 pruebas y los scripts están listos para dársela (`docs/red-team.md`, `scripts/red-team.sh`) | Pedido así para no perder el control del móvil de pruebas |
+
+R3, R4 y R6 (opciones de `auth_admin`, quitar móviles solo con administrador y actualizaciones
+automáticas) se hacen dentro del bloque 11, porque son interruptores de esa pantalla.
 
 **Limpieza cuando esté todo hecho:**
 

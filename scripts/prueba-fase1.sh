@@ -18,7 +18,7 @@ bien() { echo "  ✔ $*"; }
 mal() { echo "  ✘ $*"; FALLOS=$((FALLOS + 1)); }
 titulo() { echo; echo "== $*"; }
 
-"$B/mobilelogind" --db "$DB" --socket "$SOCK" --listen "127.0.0.1:$PORT" --host-name vm-pruebas --allow-unattested --simulate-actions 2>"$T/daemon.log" &
+"$B/mobilelogind" --db "$DB" --socket "$SOCK" --listen "127.0.0.1:$PORT" --host-name vm-pruebas --allow-unattested --simulate-actions --rate-limit 1000 2>"$T/daemon.log" &
 for _ in $(seq 50); do [[ -S "$SOCK" ]] && break; sleep 0.1; done
 
 titulo "1. Emparejamiento"
@@ -32,6 +32,23 @@ sim listen --auto approve --capture "$T/cap.json" --once > "$T/sim1.log" & S=$!
 sleep 0.5
 ctl test --user "$U" --timeout 10 && bien "acceso aprobado" || mal "la aprobación no funcionó"
 wait $S
+
+titulo "2b. Origen de la solicitud (S1: IP en SSH)"
+sim listen --auto approve --once > "$T/sim-origen.log" & S=$!
+sleep 0.5
+ctl test --user "$U" --timeout 10 --origin 203.0.113.9 >/dev/null; wait $S
+grep -q 'Origen:   203.0.113.9' "$T/sim-origen.log" && bien "el móvil recibe la IP de origen" || mal "el móvil no recibió el origen"
+sim listen --auto approve --once > "$T/sim-origen2.log" & S=$!
+sleep 0.5
+ctl test --user "$U" --timeout 10 --origin '<script> x' >/dev/null; wait $S
+grep -q 'Origen:' "$T/sim-origen2.log" && mal "un origen con caracteres raros llegó al móvil" || bien "un origen no válido se descarta"
+
+titulo "2c. «No he sido yo» (S3)"
+sim listen --auto not-me --once > "$T/sim-noyo.log" & S=$!
+sleep 0.5
+ctl test --user "$U" --timeout 10 >/dev/null; wait $S
+sleep 0.5
+ctl audit 2>/dev/null | grep -q 'request_reported' && bien "el PC anota «no he sido yo»" || mal "el aviso no quedó anotado"
 
 titulo "3. Repetición de una firma capturada"
 sim replay --file "$T/cap.json" && bien "repetición rechazada" || mal "¡la repetición fue aceptada!"
@@ -84,13 +101,25 @@ else
     # Otra red: se sustituye la lista por un router que no es el actual y se reinicia el servicio.
     kill %1 2>/dev/null; wait %1 2>/dev/null
     sqlite3 "$DB" "UPDATE meta SET value='[{\"id\":\"02:00:00:00:00:01\",\"label\":\"otra\",\"added_at\":0}]' WHERE key='trusted_networks'"
-    "$B/mobilelogind" --db "$DB" --socket "$SOCK" --listen "127.0.0.1:$PORT" --host-name vm-pruebas --allow-unattested --simulate-actions 2>>"$T/daemon.log" &
+    "$B/mobilelogind" --db "$DB" --socket "$SOCK" --listen "127.0.0.1:$PORT" --host-name vm-pruebas --allow-unattested --simulate-actions --rate-limit 1000 2>>"$T/daemon.log" &
     for _ in $(seq 50); do [[ -S "$SOCK" ]] && break; sleep 0.1; done; sleep 0.3
     sim activity >/dev/null 2>&1 && mal "¡se atendió al móvil fuera de las redes de confianza!" || bien "fuera de las redes de confianza, el móvil no se atiende"
     ctl untrust-network 02:00:00:00:00:01 >/dev/null
     sim activity >/dev/null 2>&1 && bien "sin redes de confianza, vuelve a atenderse en cualquier red" || mal "no se atiende tras quitar las redes"
   fi
 fi
+
+titulo "U4. «Contraseña y móvil»: espera a que reconecte el móvil"
+# Se usa el servicio principal: aquí el móvil simulado está vinculado pero no conectado.
+t0=$SECONDS
+ctl test --user "$U" --timeout 20 --require >/dev/null 2>&1
+dt=$(( SECONDS - t0 ))
+(( dt >= 8 )) && bien "con móvil vinculado y desconectado, espera un margen (${dt} s)" || mal "no esperó a la reconexión (${dt} s)"
+( sleep 3; sim listen --auto approve --once > "$T/sim-u4.log" ) & S=$!
+t0=$SECONDS
+ctl test --user "$U" --timeout 20 --require >/dev/null 2>&1; r=$?
+wait $S
+(( r == 0 )) && bien "si el móvil reconecta durante la espera (a los 3 s), se aprueba" || mal "no aprobó tras la reconexión (código $r)"
 
 titulo "9. Revocación"
 DEV="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["device_id"])' "$ST")"
@@ -143,6 +172,15 @@ SALIDA="$("$B/phone-sim" --state "$T/sim-sinfirma.json" pair --payload "$PAY4" 2
 grep -q "falta apk.json" <<<"$SALIDA" \
   && bien "sin la huella de la firma oficial, el PC no vincula" \
   || mal "se vinculó sin conocer la firma oficial: $SALIDA"
+
+titulo "S3. Límite de solicitudes por minuto"
+"$B/mobilelogind" --db "$T/db5.sqlite" --socket "$T/ctl5.sock" --listen "127.0.0.1:$((PORT + 5))" --host-name vm-pruebas --allow-unattested --rate-limit 3 2>>"$T/daemon.log" &
+for _ in $(seq 50); do [[ -S "$T/ctl5.sock" ]] && break; sleep 0.1; done
+for i in 1 2 3; do "$B/mobilelogin-ctl" --socket "$T/ctl5.sock" test --user "$U" --timeout 3 >/dev/null 2>&1; done
+SALIDA="$("$B/mobilelogin-ctl" --socket "$T/ctl5.sock" test --user "$U" --timeout 3 2>&1)"
+grep -q "demasiadas solicitudes" <<<"$SALIDA" \
+  && bien "la solicitud número 4 en un minuto se rechaza sin molestar al móvil" \
+  || mal "no hubo límite: $SALIDA"
 
 titulo "Auditoría"
 ctl audit --limit 60

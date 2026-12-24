@@ -4,6 +4,7 @@
 #   mobilelogin-gdm status                     → «on» u «off» para la pantalla de inicio
 #   mobilelogin-gdm status-all                 → «sitio off|on|strict» por sitio (sin root)
 #   mobilelogin-gdm on|off|strict [SITIO|all]  → root (la interfaz usa pkexec); por defecto «gdm»
+#   mobilelogin-gdm diag                       → root: diagnóstico de solo lectura («Root protegido»)
 #   mobilelogin-gdm restart | update           → root
 # Sitios:
 #   gdm     pantalla de inicio y de bloqueo de GNOME: contraseña o móvil, lo que llegue antes
@@ -59,9 +60,20 @@ write() {
   return 1
 }
 
+# R1: ¿hay en FICHERO, antes de la línea de contraseña, un «sufficient» o «success=done» que
+# termine la pila con éxito y se salte la línea obligatoria del móvil? (p. ej. pam_u2f sufficient).
+# Imprime las líneas culpables y sale con 0 si las hay.
+bypass_before() {
+  awk -v re="$ANCHOR" '
+    $0 ~ re { exit }
+    /^[[:blank:]]*auth[[:blank:]]/ && /sufficient|success=done/ && !/pam_mobilelogin/ { print; found = 1 }
+    END { exit !found }' "$1"
+}
+
 # Pone LÍNEA antes (wait) o después (strict) de la única línea de contraseña de FICHERO,
 # sustituyendo la de MobileLogin que hubiera.
-# Con «después», un «auth include X» se convierte en «auth substack X»: en las pilas de tipo
+# Con «después», un «auth include X» (o «@include X» de Debian/Ubuntu, R1) se convierte en
+# «auth substack X»: en las pilas de tipo
 # Red Hat (Fedora, RHEL…), X termina con «sufficient pam_unix», que dentro de un include da
 # el acceso por bueno sin evaluar las líneas siguientes (la del móvil). En un substack, ese
 # «sufficient» solo cierra la parte de la contraseña. Al desactivar se vuelve al original.
@@ -71,11 +83,17 @@ add_line() {
   if has "$f" && ! grep -qF "$l" "$f"; then strip_lines "$f"; fi
   has "$f" && return 0
   [ "$(grep -Ec "$ANCHOR" "$f")" = 1 ] || { echo "$f no tiene la forma esperada; no se modifica" >&2; return 1; }
+  if [ "$where" = after ] && bad="$(bypass_before "$f")"; then
+    echo "$f tiene una línea que puede saltarse el móvil (R1); «contraseña y móvil» no se activa:" >&2
+    printf '  %s\n' "$bad" >&2
+    return 1
+  fi
   [ -f "$f.orig-mobilelogin" ] || cp -a "$f" "$f.orig-mobilelogin" || return 1
   # La salida se captura entera antes de escribir: si awk falla no se llega a tocar el fichero.
   out="$(awk -v l="$l" -v w="$where" -v re="$ANCHOR" '
     $0 ~ re && w == "before" { print l }
     $0 ~ re && w == "after" { sub(/^auth[[:blank:]]+include[[:blank:]]+/, "auth    substack     ") }
+    $0 ~ re && w == "after" { sub(/^@include[[:blank:]]+/, "auth    substack     ") }
     { print }
     $0 ~ re && w == "after" { print l }' "$f")" || return 1
   printf '%s\n' "$out" | write "$f"
@@ -92,7 +110,7 @@ strip_lines() {
   fi
 }
 # Forma normalizada para comparar: substack e include cuentan igual, y los espacios también.
-norm() { sed -E 's/^auth[[:blank:]]+(include|substack)[[:blank:]]+/auth include /; s/[[:blank:]]+/ /g'; }
+norm() { sed -E 's/^(auth[[:blank:]]+(include|substack)|@include)[[:blank:]]+/auth include /; s/[[:blank:]]+/ /g'; }
 
 del_line() {
   f="$1"
@@ -184,9 +202,15 @@ polkit_on() { set_file polkit-1 "$WAIT_LINE" before; }
 polkit_strict() { set_file polkit-1 "$STRICT_LINE" after; }
 polkit_off() { unset_file polkit-1; }
 
-ssh_on() { set_file sshd "$WAIT_LINE" before && ssh_note; }
+ssh_on() { set_file sshd "$WAIT_LINE" before && ssh_note && ssh_on_warning; }
 ssh_strict() { set_file sshd "$STRICT_LINE" after && ssh_note; }
 ssh_off() { unset_file sshd; }
+# S1: en «móvil o contraseña» la línea del móvil va ANTES de la contraseña: quien intente entrar por SSH
+# con tu usuario hace sonar tu móvil sin saber la contraseña, y si apruebas, entra. La solicitud
+# muestra la IP de origen, pero lo seguro para SSH es «contraseña y móvil» (strict).
+ssh_on_warning() {
+  echo "Aviso: en SSH, «móvil o contraseña» permite que cualquiera que conozca tu usuario haga sonar tu móvil sin la contraseña; si aprobas, entra. Para SSH es más seguro «strict» (contraseña y móvil). Comprueba siempre la IP que enseña la solicitud." >&2
+}
 ssh_note() {
   # Con clave pública SSH no se pasa por la autenticación de PAM: el móvil solo interviene
   # en los accesos con contraseña (PasswordAuthentication o KbdInteractiveAuthentication).
@@ -194,6 +218,99 @@ ssh_note() {
     echo "Aviso: sshd no tiene UsePAM yes; el móvil no intervendrá en SSH" >&2
   fi
   return 0
+}
+
+# Avisos (no bloquean) al activar «contraseña y móvil»: U2 y R2.
+strict_warnings() {
+  # U2: sin ningún móvil activo no se podrá entrar por esos sitios desde este momento.
+  if command -v mobilelogin-ctl >/dev/null 2>&1; then
+    if ! mobilelogin-ctl devices 2>/dev/null | grep -q '  activo  '; then
+      echo "Aviso: no hay ningún móvil vinculado y activo: ahora mismo no podrás usar sudo, SSH ni las ventanas de administrador que exigen el móvil. Vincula uno o desactiva el modo (mobilelogin-gdm off all)." >&2
+    fi
+  fi
+  # R2: si solo uno de sudo y polkit exige el móvil, el otro permite quitarlo con solo la contraseña.
+  sm="$(mode_of sudo)"; pm="$(mode_of polkit-1)"
+  if present sudo && present polkit-1 && [ "$sm" != "$pm" ] && { [ "$sm" = strict ] || [ "$pm" = strict ]; }; then
+    echo "Aviso: sudo y las ventanas de administrador (polkit) no tienen el mismo modo. Quien tenga tu contraseña puede quitar el requisito del móvil desde el que quedó sin él. Activa «strict» en los dos." >&2
+  fi
+}
+
+# ---------------------------------------------------------------- diagnóstico (solo lectura)
+# «diag»: una línea por comprobación, «NIVEL|id|título|detalle» (NIVEL: ok, aviso, info). No cambia nada.
+# Es el diagnóstico de «Root protegido» (docs/propuestas.md, fase 1); como root lee más ficheros.
+d_line() { printf '%s|%s|%s|%s\n' "$1" "$2" "$3" "$4"; }
+diagnose() {
+  # R1: líneas que pueden saltarse la del móvil en los sitios con la pila de contraseña
+  bad=""
+  for n in sudo sudo-i polkit-1 sshd; do
+    if present "$n"; then
+      t="$(mktemp)"; content_of "$n" > "$t" 2>/dev/null
+      if x="$(bypass_before "$t")"; then bad="$bad $n"; fi
+      rm -f "$t"
+    fi
+  done
+  if [ -n "$bad" ]; then
+    d_line aviso r1 "Una línea puede saltarse el móvil" "En${bad} hay un «sufficient» o «success=done» antes de la contraseña: «contraseña y móvil» no se podría activar o no valdría."
+  else
+    d_line ok r1 "Ninguna línea se salta el móvil" "No hay «sufficient» ni «success=done» antes de la contraseña en sudo, polkit ni ssh."
+  fi
+  # Modos actuales de sudo y polkit (R2)
+  sm="$(mode_of sudo)"; pm="$(mode_of polkit-1)"
+  if [ "$sm" = strict ] && [ "$pm" = strict ]; then d_line ok modo "sudo y polkit exigen el móvil" "Las dos entradas de administrador piden contraseña y móvil."
+  elif [ "$sm" = strict ] || [ "$pm" = strict ]; then d_line aviso modo "Solo uno de sudo y polkit exige el móvil" "Con el otro basta la contraseña para quitar el requisito (R2). Actívalo en los dos."
+  else d_line info modo "«Contraseña y móvil» no está activado en sudo ni polkit" "Es opcional: ver «Dónde usar el móvil»."; fi
+  # Contraseña de root
+  if command -v passwd >/dev/null 2>&1; then
+    st="$(passwd -S root 2>/dev/null | awk '{print $2}')"
+    case "$st" in
+      L|LK) d_line info root "La contraseña de root está bloqueada" "Bien contra «su»; comprueba antes que el modo de recuperación te deja entrar (docs/modo-estricto.md)." ;;
+      P|PS) d_line aviso root "root tiene contraseña" "Con «su» o la consola se puede ser root sin el móvil. Bloquearla: «sudo passwd -l root» (antes, lee docs/propuestas.md, 3.2 y 3.5)." ;;
+    esac
+  fi
+  # sudo sin contraseña o recordado
+  if grep -rEq '^[^#]*(NOPASSWD|!authenticate)' /etc/sudoers /etc/sudoers.d 2>/dev/null; then
+    d_line aviso sudoers "Hay reglas de sudo sin contraseña" "Con NOPASSWD o !authenticate, el móvil no interviene en esos casos."
+  else d_line ok sudoers "Sin reglas de sudo sin contraseña" "No hay NOPASSWD ni !authenticate."; fi
+  tt="$(grep -rhE '^[^#]*timestamp_timeout' /etc/sudoers /etc/sudoers.d 2>/dev/null | head -n1)"
+  case "$tt" in
+    *timestamp_timeout=0*) d_line ok sudo-recuerda "sudo no recuerda la autorización" "timestamp_timeout=0: cada orden pide el móvil." ;;
+    *) d_line info sudo-recuerda "sudo recuerda la autorización unos minutos" "Con «Defaults timestamp_timeout=0» pediría el móvil en cada orden." ;;
+  esac
+  # polkit que autoriza sin preguntar
+  if grep -rEq 'polkit\.Result\.YES' /etc/polkit-1/rules.d 2>/dev/null; then
+    d_line aviso polkit-reglas "Hay reglas de polkit que autorizan sin preguntar" "Revisa /etc/polkit-1/rules.d."
+  else d_line ok polkit-reglas "Sin reglas de polkit propias que autoricen sin preguntar" "/etc/polkit-1/rules.d no tiene «Result.YES»."; fi
+  # SSH como root
+  if command -v sshd >/dev/null 2>&1; then
+    prl="$(sshd -T 2>/dev/null | awk '$1=="permitrootlogin"{print $2}')"
+    case "$prl" in
+      yes) d_line aviso ssh-root "SSH permite entrar como root" "PermitRootLogin yes: sin pasar por sudo. Pon «PermitRootLogin no»." ;;
+      "") ;;
+      *) d_line ok ssh-root "SSH no permite entrar como root con contraseña" "PermitRootLogin $prl." ;;
+    esac
+  fi
+  # Grupos equivalentes a root
+  g=""
+  for grp in docker lxd incus-admin disk; do
+    m="$(getent group "$grp" 2>/dev/null | cut -d: -f4)"
+    [ -n "$m" ] && g="$g $grp($m)"
+  done
+  if [ -n "$g" ]; then d_line aviso grupos "Hay usuarios en grupos equivalentes a root" "$g: pueden ser root sin sudo."
+  else d_line ok grupos "Sin usuarios en docker, lxd ni disk" "No hay miembros en esos grupos."; fi
+  # Disco, Secure Boot, actualizaciones automáticas
+  if command -v lsblk >/dev/null 2>&1; then
+    if lsblk -rno FSTYPE 2>/dev/null | grep -q crypto_LUKS; then d_line ok disco "El disco está cifrado (LUKS)" "Protege contra el robo del equipo."
+    else d_line info disco "No se ve ningún disco cifrado (LUKS)" "Un portátil robado se podría leer arrancando desde otro sistema."; fi
+  fi
+  if command -v mokutil >/dev/null 2>&1; then
+    case "$(mokutil --sb-state 2>/dev/null)" in
+      *enabled*) d_line ok secureboot "Secure Boot activado" "" ;;
+      *disabled*) d_line info secureboot "Secure Boot desactivado" "Se activa en la BIOS/UEFI." ;;
+    esac
+  fi
+  au=yes; [ -r /etc/mobilelogin/update.conf ] && . /etc/mobilelogin/update.conf
+  if [ "$au" = no ] || [ "${AUTO_UPDATE:-yes}" = no ]; then d_line info actualizar "Las actualizaciones automáticas de MobileLogin están desactivadas" "Hay que actualizar a mano."
+  else d_line info actualizar "MobileLogin se actualiza solo" "Instala como root lo que firma la clave del proyecto; se desactiva con AUTO_UPDATE=no en /etc/mobilelogin/update.conf (R6)."; fi
 }
 
 site_status() {
@@ -246,7 +363,12 @@ case "${1:-}" in
       "${s}_$1" || { echo "$s: no se pudo cambiar" >&2; err=1; }
     done
     for s in $SITES; do echo "$s $(site_status "$s")"; done
+    [ "$1" = strict ] && [ "$err" = 0 ] && strict_warnings
     exit "$err"
+    ;;
+  diag)
+    need_root
+    diagnose
     ;;
   update)
     need_root
@@ -277,7 +399,7 @@ case "${1:-}" in
     echo active
     ;;
   *)
-    echo "Uso: $0 status|status-all|on [sitio]|strict [sitio]|off [sitio]|restart|update" >&2
+    echo "Uso: $0 status|status-all|on [sitio]|strict [sitio]|off [sitio]|diag|restart|update" >&2
     exit 2
     ;;
 esac

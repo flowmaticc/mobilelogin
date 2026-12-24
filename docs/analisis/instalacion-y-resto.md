@@ -1,0 +1,68 @@
+# Análisis línea a línea: instalación, ayudantes y resto (bloque 10)
+
+Revisión interna del 2026-12-24, hecha leyendo el código. No sustituye a una auditoría externa.
+Gravedad: Media / Baja / Info. ✅ = corregido y probado.
+
+## Alcance honesto
+
+| Parte | Leído | Estado |
+| --- | --- | --- |
+| 4.1 Instalación y ayudantes | `packaging/lib/post-install`, `pre-remove`, `debian/*`, `mobilelogin-firewall`, `mobilelogin-credentials`, `mobilelogin-update` (entero), `mobilelogin-mdns`, `stage.sh`, las unidades de systemd | Completo |
+| 4.2 `ctl` y `proto` | `crates/ctl/src/main.rs` (casi todo) y las utilidades, la codificación de firmas, los sockets y los mensajes de `crates/proto/src/lib.rs`; el resto de `proto` (verificación, atestación) solo en lo que tocaron los cambios | Parcial |
+| 4.3 `gui/*` | Lo que usa `pkexec` y todo lo que se cambió en este trabajo; no se ha releído el resto de `mobilelogin-settings` | Parcial |
+| 4.4 `android/` | El manifiesto, `Security.kt` y los ficheros que se cambiaron (`LinkService`, `Hub`, `ApprovalActivity`, `Notifications`, `Biometric`, `MainActivity`, `Store`, `WizardActivity`, `ScanActivity`); no `Updater.kt`, `Keys.kt` ni `Link.kt` a fondo | Parcial |
+| 4.5 `phone-sim`, scripts, CI | Solo lo que se ejecutó en las pruebas | Sin hacer |
+
+## 4.1 Instalación y ayudantes
+
+| # | Gravedad | Hallazgo | Estado |
+| --- | --- | --- | --- |
+| I1 | Media | `pre-remove` llama a `mobilelogin-gdm off all` con `|| true`. Si falla (fichero PAM con forma inesperada, error de escritura), queda una línea `required pam_mobilelogin.so` en `sudo`, `polkit` o `sshd` y dpkg **borra el módulo**: esos servicios dejan de funcionar | ✅ `pre-remove` quita las líneas que queden y avisa; `scripts/prueba-preremove.sh` (VM) lo comprueba con un `mobilelogin-gdm` roto y conserva los comentarios del administrador |
+| I2 | Baja | `mobilelogin-credentials` entregaba el token a cualquier `gnome-shell` de un usuario cuyo nombre **empezara** por «gdm» | ✅ nombre exacto: `gdm` o `Debian-gdm` |
+| I3 | Info | `stage.sh` hace `rm -rf "$R"` con `R` de la línea de órdenes (script de compilación) sin comprobar que no sea `/` o `.` | ✅ se rechazan `""`, `/`, `.`, `..` |
+| I4 | Baja | El actualizador llamaba a `curl` sin fijar el protocolo: una redirección a `http://` se habría seguido | ✅ `--proto '=https' --proto-redir '=https'` en las 4 llamadas; la firma Ed25519 ya impedía instalar nada manipulado |
+| I5 | Info | `post-install` reinicia `mobilelogind` con `|| true`: si la versión nueva no arranca, el paquete queda «instalado» y roto | El actualizador automático ya lo detecta y vuelve atrás (bloque 5). Una instalación manual con `apt` no lo hace |
+| I6 | Info | `mobilelogin-firewall on` no hace nada si ufw no está activo; si el usuario lo activa después, el puerto 47200 queda cerrado hasta volver a ejecutarlo | La app de escritorio debería avisar (pendiente) |
+| I7 | Info | `postrm purge` borra `/var/lib/mobilelogin` entero, incluida la copia `update/last-good` del actualizador | Correcto: es una purga |
+
+**Qué está bien:** el ayudante de credenciales solo emite la señal a procesos concretos (nunca en difusión), y la política
+de D-Bus deja el nombre solo a root; `mobilelogin-update` comprueba la firma antes de leer el `SHA256SUMS`, el nombre y la
+versión del paquete antes de instalarlo, y ahora vuelve atrás si el servicio no arranca; el cortafuegos solo borra reglas
+que llevan su comentario o texto exacto.
+
+## 4.2 `mobilelogin-ctl` y `mobilelogin-proto`
+
+| # | Gravedad | Hallazgo | Estado |
+| --- | --- | --- | --- |
+| C1 | Info | `--socket RUTA` permite que `pkexec mobilelogin-ctl` (root) se conecte a un socket elegido por quien lo invoca. Solo envía las peticiones del protocolo y no entrega secretos | Aceptado |
+| C2 | Baja | Si no hay socket del sistema y `XDG_RUNTIME_DIR` no está definido, `client_socket` usa `/tmp/mobilelogin-UID/…`, una ruta predecible en un directorio compartido | Solo afecta al modo de prototipo sin servicio del sistema. Pendiente: crear el directorio con modo 0700 y comprobar el propietario |
+| C3 | Info | `ctl test --service` acepta texto libre; el móvil lo enseña como etiqueta | Solo root o un administrador con `pkexec` |
+
+**Qué está bien:** la codificación de lo que firma el móvil lleva una etiqueta de dominio por tipo de mensaje y campos con longitud
+(`put`), así que dos mensajes distintos no pueden dar los mismos bytes; `MAX_LINE` limita cada línea; los mensajes nuevos de esta
+versión (`origin`, `Report`, `Notice`) llevan valores por defecto y no cambian lo que se firma; el origen se limpia (`clean_origin`).
+
+## 4.3 `gui/*`
+
+- Todas las órdenes con `pkexec` llevan argumentos fijos o sacados de listas cerradas (modos, sitios) o de la lista de
+  móviles que da el propio servicio; el nombre de usuario sale de `pwd`.
+- Los nombres de móvil se escapan con `markup_escape_text` donde se usan con formato; los diálogos nuevos
+  («¿Es tu móvil?», «Quitar») lo hacen.
+- La franja de actualización (U5) usa el texto de `project.json`, que solo escribe root.
+- Pendiente: relectura completa de `mobilelogin-settings` (1300 líneas).
+
+## 4.4 `android/`
+
+- El manifiesto de la versión publicada solo exporta `MainActivity` (icono) y `BootReceiver` (que comprueba la acción);
+  `DenyReceiver`, `InstallReceiver`, el servicio y las demás pantallas no están exportados. El enlace `mobilelogin://pair`
+  existe solo en el manifiesto de **depuración** y `handleIntent` lo ignora en la app publicada. `allowBackup=false` y sin
+  tráfico sin cifrar.
+- Las pantallas que deciden algo ignoran los toques cuando otra ventana las cubre (`filterTouchesWhenObscured`), y la app avisa
+  si la depuración USB está activa. Esto cubre lo que la hoja de ruta tenía como punto 7.1 (revisado el 2026-12-24).
+- Probado en emuladores con huella virtual: aprobar, rechazar, interrumpir, «No he sido yo» y dos solicitudes (ver
+  [pruebas-reales.md](../pruebas-reales.md)).
+- Pendiente: lectura a fondo de `Updater.kt` (instalación de la APK que trae el PC), `Keys.kt` y `Link.kt`.
+
+## 4.5 `phone-sim`, scripts y CI
+
+Sin revisar. Los scripts de prueba se han ejecutado, pero no se han leído buscando fallos.

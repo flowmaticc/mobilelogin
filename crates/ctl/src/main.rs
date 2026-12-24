@@ -51,6 +51,12 @@ enum Cmd {
         service: String,
         #[arg(long, default_value_t = 30)]
         timeout: u64,
+        /// Origen que se enseña en el móvil (p. ej. una IP), como el que envía sshd.
+        #[arg(long)]
+        origin: Option<String>,
+        /// Como «contraseña y móvil»: espera a que reconecte un móvil vinculado.
+        #[arg(long)]
+        require: bool,
     },
     /// Dibuja un QR con un texto (por ejemplo, el enlace de descarga de la app).
     /// No necesita el servicio.
@@ -219,8 +225,8 @@ async fn run(args: Args) -> Result<ExitCode> {
                 println!("Dispositivo {device_id} revocado.");
             }
         }
-        Cmd::Test { user, service, timeout } => {
-            request(&mut conn, &CtlRequest::Authenticate { user, service, timeout_s: timeout }).await?;
+        Cmd::Test { user, service, timeout, origin, require } => {
+            request(&mut conn, &CtlRequest::Authenticate { user, service, timeout_s: timeout, origin, require }).await?;
             loop {
                 match response(&mut conn).await? {
                     CtlResponse::Pending { code, devices, .. } => {

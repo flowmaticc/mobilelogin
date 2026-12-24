@@ -161,6 +161,42 @@ class MainActivity : Activity() {
         }
 
         list.removeAllViews()
+        // «Por aprobar»: solicitudes que esperan tu respuesta ahora mismo (también si la pantalla se cerró).
+        val waiting = Hub.pending.entries.sortedBy { it.value.deadline }
+        if (waiting.isNotEmpty()) {
+            list.addView(TextView(this).apply {
+                text = "Por aprobar"
+                textSize = 14f
+                alpha = 0.7f
+                setPadding(0, 0, 0, pad / 2)
+            })
+            for ((id, w) in waiting) {
+                val pc = Store.get(this, w.hostId)
+                val name = pc?.let { Store.label(this, it) } ?: w.hostName
+                list.addView(card().apply {
+                    addView(TextView(this@MainActivity).apply {
+                        text = "Código ${w.code}"
+                        textSize = 19f
+                        setTypeface(typeface, Typeface.BOLD)
+                    })
+                    addView(TextView(this@MainActivity).apply {
+                        text = "${w.challenge.user} en $name · ${Proto.serviceLabel(w.challenge.service)}" +
+                            (w.origin?.let { " · desde $it" } ?: "")
+                        textSize = 14f
+                    })
+                    addView(Button(this@MainActivity).apply {
+                        text = "Revisar y aprobar"
+                        setOnClickListener { startActivity(Notifications.approvalIntent(this@MainActivity, id)) }
+                    })
+                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad / 2 })
+            }
+            list.addView(TextView(this).apply {
+                text = "Mis PC"
+                textSize = 14f
+                alpha = 0.7f
+                setPadding(0, pad / 2, 0, pad / 2)
+            })
+        }
         val pcs = Store.all(this)
         if (pcs.isEmpty()) {
             list.addView(TextView(this).apply {
@@ -173,21 +209,63 @@ class MainActivity : Activity() {
             val on = Hub.links.containsKey(p.hostId)
             list.addView(card().apply {
                 addView(TextView(this@MainActivity).apply {
-                    text = "${p.hostName}  ›"
+                    text = "${Store.label(this@MainActivity, p)}  ›"
                     textSize = 19f
                     setTypeface(typeface, Typeface.BOLD)
                 })
+                // Con alias, el nombre real del equipo queda debajo (no se puede editar).
+                if (Store.alias(this@MainActivity, p.hostId) != null) {
+                    addView(TextView(this@MainActivity).apply {
+                        text = p.hostName
+                        textSize = 12f
+                        alpha = 0.6f
+                    })
+                }
                 addView(TextView(this@MainActivity).apply {
                     text = "${if (on) "●" else "○"}  Usuario ${p.user} · ${Hub.statuses[p.hostId] ?: "Esperando"}"
                     setTextColor(if (on) 0xFF2E7D32.toInt() else 0xFFC62828.toInt())
                     textSize = 14f
                 })
+                // Sin conexión: qué mirar y un botón para reintentar ya.
+                if (!on) {
+                    addView(TextView(this@MainActivity).apply {
+                        text = "Comprueba que el móvil está en la misma Wi-Fi que el PC, que no hay una VPN activa y que el " +
+                            "servicio del PC está en marcha."
+                        textSize = 12f
+                        alpha = 0.7f
+                        setPadding(0, pad / 4, 0, 0)
+                    })
+                    addView(Button(this@MainActivity).apply {
+                        text = "Reintentar"
+                        setOnClickListener { Hub.retryNow?.invoke() ?: LinkService.sync(this@MainActivity) }
+                    })
+                }
                 // Cada PC tiene su menú: actividad, acciones y quitar (todo con huella).
                 isClickable = true
                 setOnClickListener { HostActivity.open(this@MainActivity, p.hostId) }
+                // Mantener pulsado: ponerle un alias (solo en este móvil).
+                setOnLongClickListener { editAlias(p); true }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad / 2 })
         }
         log.text = Hub.log().ifEmpty { "Sin actividad." }
+    }
+
+    private fun editAlias(p: Pairing) {
+        val input = android.widget.EditText(this).apply {
+            setText(Store.alias(this@MainActivity, p.hostId) ?: "")
+            hint = p.hostName
+            setSingleLine()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Alias de «${p.hostName}»")
+            .setMessage("Solo se ve en este móvil. El nombre real del equipo no cambia. Déjalo vacío para quitar el alias.")
+            .setView(input)
+            .setPositiveButton("Guardar") { _, _ ->
+                val why = Store.setAlias(this, p.hostId, input.text.toString())
+                if (why != null) info("No se pudo guardar", why) else render()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     // ---------------------------------------------------------------- emparejamiento
@@ -265,7 +343,8 @@ class MainActivity : Activity() {
         Thread {
             var l: Link? = null
             try {
-                l = Link.open(p.addr, p.port, p.tlsPin)
+                // A6: por la Wi-Fi que ya usa el servicio, como la conexión normal; si no hay, la red por defecto.
+                l = Link.open(p.addr, p.port, p.tlsPin, Hub.lan)
                 val hello = l.read() ?: error("el PC cerró la conexión")
                 check(hello.getString("type") == "server_hello") { "saludo inesperado" }
                 check(hello.getString("host_id") == p.hostId) { "el equipo no es el del QR" }

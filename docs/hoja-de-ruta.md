@@ -4,6 +4,23 @@ Ordenada el 2026-12-22. Criterio: primero lo ya analizado y pequeño (con prueba
 falta demostrar, luego lo nuevo, y al final lo que se pidió dejar para el último o es muy grande.
 Cada punto indica su origen. Estado: ⬜ por hacer · 🔎 analizado, sin corregir.
 
+## Orden único de lo pendiente (2026-12-23)
+
+El orden de trabajo de **todo lo que falta**, de este documento y de [propuestas.md](propuestas.md),
+está en el [apartado 11 de propuestas.md](propuestas.md#11-orden-de-trabajo-único-para-este-documento-y-la-hoja-de-ruta).
+Dónde cae cada punto abierto de aquí:
+
+| Punto | Bloque |
+| --- | --- |
+| 2.4 releases antiguas | 6 |
+| 3.1 detección inmediata | 4 |
+| 3.2 probar la app de escritorio instalada | 7 |
+| 2.3 pruebas reales con móvil | 9 |
+| 4.1–4.5 análisis línea a línea | 10 |
+| 3.3 contraseña y móvil en el inicio de sesión | 11 |
+| 5 y 6 Debian/Ubuntu y otras distribuciones | 12 |
+| 7.1 endurecer la app Android, 7.2 red team externa | 14 |
+
 ## 0. Cerrar la sesión actual
 
 | # | Tarea | Origen |
@@ -30,18 +47,18 @@ Cada punto indica su origen. Estado: ⬜ por hacer · 🔎 analizado, sin correg
 | --- | --- | --- |
 | 2.1 | ✅ 4 de 6 hechas (12, 17, 27, 68); faltan 48 y 54 (necesitan GNOME con D-Bus y un móvil): 6 pruebas dinámicas de `docs/red-team.md`: token en bloqueo de otro usuario (12), QR caducado (17), pérdida del móvil (27, 68), token solo a gnome-shell (48), actualización con trozos alterados (54) | red team |
 | 2.2 | ✅ `scripts/prueba-pam.sh` para todos los sitios: aprobar, rechazar, contraseña buena y mala, sin móvil, sin respuesta, otro usuario, `off` deja los ficheros idénticos | notas otras distros |
-| 2.3 | ⬜ Probar en GDM, bloqueo, `sudo`, polkit y `sshd` reales con móvil (los cambios de F1–F3 y G1–G2 solo se probaron con simulación) | traspaso |
-| 2.4 | 🔎 Revisar las releases de GitHub: faltan las entradas de v0.2.3 a v0.1.0 | notas |
+| 2.3 | 🔧 Probar en GDM, bloqueo, `sudo`, polkit y `sshd` reales con móvil: la matriz de PAM con móvil simulado pasa en Ubuntu 26.04, Debian 13 y Fedora 44 (SELinux); con la app en emuladores de Android 10 y 16 pasan aprobar, rechazar, interrumpir y dos solicitudes. **Falta con un móvil real y un PC con escritorio:** [pruebas-reales.md](pruebas-reales.md) | traspaso |
+| 2.4 | ✅ Notas de v0.2.5 a v0.1.0 en `CHANGELOG.md` (las releases de GitHub solo existen de v0.2.6 en adelante) | notas |
 
 ## 3. Mejoras de producto
 
 | # | Tarea | Origen |
 | --- | --- | --- |
-| 3.1 | ⬜ Detección inmediata del PC por el móvil: primero medir (Pixel 10 y A7) los 9 escenarios wifi/datos; después reintento con espera creciente, búsqueda al conectar a una wifi y última IP + mDNS en paralelo | idea 5 |
+| 3.1 | ⬜ Detección inmediata del PC por el móvil: primero medir (Pixel 10 y A7) los 9 escenarios wifi/datos; después reintento con espera creciente, búsqueda al conectar a una wifi y última IP + mDNS en paralelo. **No empezado:** necesita medir con la APK nueva en los dos móviles reales (el emulador no reproduce wifi/datos) | idea 5 |
 | 3.2 | ✅ Implementada en `gui/mobilelogin-settings` (menú lateral, 7 páginas, tema Ubuntu, logo arriba a la izquierda). Falta probarla instalada, con el servicio y pkexec reales, y el interruptor de acciones desde el móvil (pide servicio). Rediseño de la app de escritorio: maqueta HTML con todos los menús → revisión → implementación (`gui/mobilelogin-settings`) | idea 4 |
 | 3.1c | ✅ Acciones desde el móvil y dos móviles a la vez probados en el Pixel y el A7 con la 0.3.2 | pruebas con móviles |
 | 3.1b | ✅ App Android sin depender del reloj absoluto del PC, plazos monótonos en el demonio y aviso en el escritorio; falta probar la APK nueva en el móvil (ver `pruebas-deteccion-movil.md`) | pruebas con el Pixel |
-| 3.3 | ⬜ Decidir si «contraseña y móvil» se extiende al inicio de sesión (hoy se excluye para poder recuperar el equipo) | idea 1 |
+| 3.3 | ⬜ **Decisión tuya:** ¿«contraseña y móvil» también en el inicio de sesión y la consola? (hoy se excluye para poder recuperar el equipo). Ver el bloque 11 de propuestas.md | idea 1 |
 
 ## 4. Análisis línea a línea del resto del proyecto
 
@@ -72,6 +89,9 @@ Depende de los puntos 1 y 4.
 
 ## 6. Otras distribuciones y servidores (`notas/siguientes-pasos-otras-distros.md`)
 
+**Hecho el 2026-12-24 (sin escritorio, con `scripts/distros/probar-distro.sh`):** Debian 13 y Fedora 44 con SELinux. Todo correcto.
+Falta: Ubuntu Server, openSUSE, Arch, y todas las variantes con escritorio (GDM, KDE/Kubuntu).
+
 VM por distribución (Debian 13, Fedora con SELinux, Arch, Ubuntu Server, Kubuntu); política SELinux y
 AppArmor; repositorios firmados con GPG (APT y DNF); KDE y otros escritorios; móvil fuera de la red
 local; responder mDNS propio sin avahi; sistemas sin systemd (baja prioridad).
@@ -92,7 +112,7 @@ en modo servidor, `sudo` y `sshd`.
 
 | # | Tarea | Motivo de dejarlo último |
 | --- | --- | --- |
-| 7.1 | ⬜ Endurecer la app Android contra peticiones falsas: enlace `mobilelogin://pair` abierto por otras apps, `filterTouchesWhenObscured`, aviso con depuración USB activa | Evita perder el control del móvil de pruebas mientras se prueba lo demás |
+| 7.1 | ✅ (ya hecho; revisado el 2026-12-24, ver `analisis/instalacion-y-resto.md`) Endurecer la app Android contra peticiones falsas: enlace `mobilelogin://pair` abierto por otras apps, `filterTouchesWhenObscured`, aviso con depuración USB activa | Evita perder el control del móvil de pruebas mientras se prueba lo demás |
 | 7.2 | ⬜ Auditoría red team externa e independiente (la actual es interna) | Cuando lo anterior esté cerrado |
 
 Aceptado, no se hace: Play Protect pide confirmación en cada versión; no se publica en Play Store.
