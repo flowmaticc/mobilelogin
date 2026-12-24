@@ -14,6 +14,9 @@ import java.security.MessageDigest
  */
 object Proto {
     const val VERSION = 1
+
+    /** Protocolo más antiguo que esta app todavía entiende (N-1); debe coincidir con el del PC. */
+    const val MIN_VERSION = 1
     const val ALPN = "mobilelogin/1"
 
     /** Qué está pidiendo la contraseña en el PC, en palabras del usuario. */
@@ -136,7 +139,7 @@ data class PairingPayload(
             val t = text.trim()
             val json = if (t.startsWith(PREFIX)) String(Proto.unb64(t.removePrefix(PREFIX)), Charsets.UTF_8) else t
             val o = JSONObject(json)
-            require(o.getInt("v") == Proto.VERSION) { "versión de protocolo no soportada" }
+            require(o.getInt("v") in Proto.MIN_VERSION..Proto.VERSION) { "versión de protocolo no soportada" }
             return PairingPayload(
                 o.getString("host_id"),
                 o.getString("host_name"),

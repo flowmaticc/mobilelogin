@@ -59,14 +59,15 @@ static long now_ms(void) {
     return (long)t.tv_sec * 1000L + t.tv_nsec / 1000000L;
 }
 
-/* Solo nombres simples: así se pueden poner en JSON sin escapar nada. */
+/* Solo nombres simples: así se pueden poner en JSON sin escapar nada (por eso no se admite «\»).
+ * Se admiten «@» y «$» (usuarios de dominio, R7). Debe coincidir con valid_user_name del demonio. */
 static int valid_name(const char *s) {
-    if (s == NULL || *s == '\0' || strlen(s) > 32)
+    if (s == NULL || *s == '\0' || strlen(s) > 64)
         return 0;
     for (; *s; s++)
         /* Rangos ASCII explícitos: isalnum() depende del idioma del proceso anfitrión. */
         if (!((*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || *s == '.' ||
-              *s == '_' || *s == '-'))
+              *s == '_' || *s == '-' || *s == '@' || *s == '$'))
             return 0;
     return 1;
 }
@@ -200,6 +201,23 @@ static void read_code(const char *line, char code[7]) {
     }
 }
 
+/* Origen del intento (PAM_RHOST: la IP de quien entra por SSH) para enseñarlo en el móvil. Solo letras,
+ * cifras y «.:-_%» (así va en JSON sin escapar); si no hay o no es válido, NULL y no se envía. */
+static const char *get_origin(pam_handle_t *pamh) {
+    const void *rh = NULL;
+    if (pam_get_item(pamh, PAM_RHOST, &rh) != PAM_SUCCESS || rh == NULL)
+        return NULL;
+    const char *s = (const char *)rh;
+    size_t n = strlen(s);
+    if (n == 0 || n > 64)
+        return NULL;
+    for (; *s; s++)
+        if (!((*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || *s == '.' ||
+              *s == ':' || *s == '-' || *s == '_' || *s == '%'))
+            return NULL;
+    return (const char *)rh;
+}
+
 static int get_user_service(pam_handle_t *pamh, const char **user, const char **service) {
     if (pam_get_user(pamh, user, NULL) != PAM_SUCCESS || !valid_name(*user))
         return -1;
@@ -219,9 +237,13 @@ static int do_notify(pam_handle_t *pamh, const struct opts *o, int quiet) {
     const char *user, *service;
     if (get_user_service(pamh, &user, &service) != 0)
         return PAM_IGNORE;
-    char req[256];
-    int n = snprintf(req, sizeof(req), "{\"cmd\":\"notify\",\"user\":\"%s\",\"service\":\"%s\",\"timeout_s\":%d}\n",
-                     user, service, o->timeout);
+    char req[384];
+    const char *origin = get_origin(pamh);
+    char org[96] = "";
+    if (origin != NULL)
+        snprintf(org, sizeof(org), ",\"origin\":\"%s\"", origin);
+    int n = snprintf(req, sizeof(req), "{\"cmd\":\"notify\",\"user\":\"%s\",\"service\":\"%s\",\"timeout_s\":%d%s}\n",
+                     user, service, o->timeout, org);
     if (n < 0 || (size_t)n >= sizeof(req))
         return PAM_IGNORE;
     int fd = ctl_open(pamh, o, req, (size_t)n);
@@ -271,7 +293,7 @@ static int do_token(pam_handle_t *pamh, const struct opts *o) {
     char line[2048];
     int rc = PAM_AUTH_ERR;
     if (next_line(&r, line, sizeof(line), now_ms() + 5000) == 0 && STARTS(line, "{\"event\":\"redeemed\",\"user\":\"")) {
-        char user[64];
+        char user[72];
         const char *u = line + sizeof("{\"event\":\"redeemed\",\"user\":\"") - 1;
         size_t len = strcspn(u, "\"");
         if (len < sizeof(user)) {
@@ -302,10 +324,14 @@ static int do_wait(pam_handle_t *pamh, const struct opts *o, int quiet) {
     if (get_user_service(pamh, &user, &service) != 0)
         return PAM_IGNORE;
     int timeout = o->timeout > 120 ? 120 : o->timeout;
-    char req[256];
+    char req[384];
+    const char *origin = get_origin(pamh);
+    char org[96] = "";
+    if (origin != NULL)
+        snprintf(org, sizeof(org), ",\"origin\":\"%s\"", origin);
     int n = snprintf(req, sizeof(req),
-                     "{\"cmd\":\"authenticate\",\"user\":\"%s\",\"service\":\"%s\",\"timeout_s\":%d}\n",
-                     user, service, timeout);
+                     "{\"cmd\":\"authenticate\",\"user\":\"%s\",\"service\":\"%s\",\"timeout_s\":%d%s%s}\n",
+                     user, service, timeout, org, o->require ? ",\"require\":true" : "");
     if (n < 0 || (size_t)n >= sizeof(req))
         return PAM_IGNORE;
     int fd = ctl_open(pamh, o, req, (size_t)n);
@@ -313,6 +339,8 @@ static int do_wait(pam_handle_t *pamh, const struct opts *o, int quiet) {
         return PAM_IGNORE;
 
     struct reader r = {.fd = fd, .len = 0};
+    /* En «contraseña y móvil» el PC puede esperar unos segundos a que reconecte el móvil (U4): su tiempo
+     * se descuenta del plazo, así que esta espera total sigue siendo timeout + 5 s. */
     long deadline = now_ms() + (long)(timeout + 5) * 1000L;
     char line[2048];
     int rc = PAM_IGNORE;

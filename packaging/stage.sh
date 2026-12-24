@@ -7,6 +7,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 R="${1:?raíz}"; PAMDIR="${2:?directorio de módulos PAM}"
+# Se va a borrar RAÍZ entera: nunca la raíz del sistema ni una ruta vacía o relativa a la actual.
+case "$R" in ""|/|.|..|./|../) echo "RAÍZ no válida: $R" >&2; exit 1 ;; esac
 : "${VERSION:?}" "${REPO:?}"
 rm -rf "$R"
 install -D -m 0755 target/release/mobilelogind            "$R/usr/sbin/mobilelogind"
@@ -38,9 +40,11 @@ APK_VERSION=""
 if [[ -n "${APK:-}" ]]; then
   install -D -m 0644 "$APK" "$R/usr/share/mobilelogin/MobileLogin.apk"
   # APK_SIGNER_SHA256: huella del certificado de firma; el PC solo vinculará apps firmadas así.
-  printf '{"version_name": "%s", "version_code": %s, "sha256": "%s", "signer_sha256": %s}\n' \
+  # MIN_APP_VERSION_CODE (opcional): versión de la app por debajo de la cual el móvil no puede aprobar.
+  printf '{"version_name": "%s", "version_code": %s, "sha256": "%s", "signer_sha256": %s, "min_app_version_code": %s}\n' \
     "$VERSION" "${APK_VERSION_CODE:?falta APK_VERSION_CODE}" "$(sha256sum "$APK" | cut -d' ' -f1)" \
     "$( [[ -n "${APK_SIGNER_SHA256:-}" ]] && echo "\"$APK_SIGNER_SHA256\"" || echo null )" \
+    "${MIN_APP_VERSION_CODE:-null}" \
     > "$R/usr/share/mobilelogin/apk.json"
   APK_VERSION="$VERSION"
 fi

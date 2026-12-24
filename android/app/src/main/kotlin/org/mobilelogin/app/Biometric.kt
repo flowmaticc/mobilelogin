@@ -21,6 +21,12 @@ fun Activity.biometricSign(
     onSigned: (Signature) -> Unit,
     onRefused: (String) -> Unit,
     cancel: CancellationSignal = CancellationSignal(),
+    /**
+     * La huella se interrumpió sin que el usuario decida nada (pantalla apagada, la app pasó a segundo
+     * plano, tiempo agotado, demasiados intentos, tocar fuera). Por defecto se trata como rechazo, como
+     * antes; una solicitud de acceso NO debe rechazarse por esto (A3).
+     */
+    onInterrupted: (String) -> Unit = onRefused,
 ) {
     val b = BiometricPrompt.Builder(this)
         .setTitle(title)
@@ -42,7 +48,7 @@ fun Activity.biometricSign(
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                onRefused(errString.toString())
+                onInterrupted(errString.toString())
             }
         },
     )

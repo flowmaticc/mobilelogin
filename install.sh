@@ -71,6 +71,17 @@ case "$PM" in
   zypper) sudo zypper --non-interactive install --allow-unsigned-rpm $([[ $MIN == 1 ]] && echo --no-recommends) "$TMP/$PKG" ;;
 esac
 
+# Copia del paquete instalado: el actualizador la usa para volver atrás si una versión futura no arranca.
+case "$PM" in
+  apt) INST="$(dpkg-query -W -f='${Version}' mobilelogin 2>/dev/null)" ;;
+  *) INST="$(rpm -q --qf '%{VERSION}' mobilelogin 2>/dev/null)" ;;
+esac
+if [[ -n "${INST:-}" ]]; then
+  sudo install -d -m 700 /var/lib/mobilelogin/update/last-good \
+    && sudo sh -c 'rm -f "$1"/*; cp "$2" "$1/$3" && printf "%s\n" "$4" > "$1/version"' _ \
+      /var/lib/mobilelogin/update/last-good "$TMP/$PKG" "$PKG" "$INST" || true
+fi
+
 say "¡Instalado!"
 echo "1. Instala la app en tu Android escaneando este código con la cámara:"
 /usr/sbin/mobilelogin-ctl qr "$BASE/MobileLogin.apk"

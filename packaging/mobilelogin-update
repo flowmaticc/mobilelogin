@@ -13,7 +13,13 @@ set -euo pipefail
 
 # Clave pública con la que se firman las versiones. Va en el paquete instalado: una clave
 # descargada del mismo sitio que el paquete no demostraría nada.
-PUBKEY=/usr/share/mobilelogin/clave-actualizaciones.pem
+PUBKEY="${ML_PUBKEY:-/usr/share/mobilelogin/clave-actualizaciones.pem}"
+# Rutas que las pruebas (scripts/prueba-actualizador.sh) sustituyen; en uso normal son las de siempre.
+PROJECT_JSON="${ML_PROJECT_JSON:-/usr/share/mobilelogin/project.json}"
+CTL="${ML_CTL:-/usr/sbin/mobilelogin-ctl}"
+GDM="${ML_GDM:-/usr/sbin/mobilelogin-gdm}"
+# Copia del último paquete que funcionó, para volver atrás si el siguiente no arranca.
+STATE="${ML_STATE:-/var/lib/mobilelogin/update}"
 
 # Formato del paquete instalado: .deb (Debian/Ubuntu) o .rpm (Fedora/RHEL/openSUSE).
 pkg_kind() {
@@ -75,16 +81,17 @@ fi
 # Si algo falla sin mensaje propio (sin Internet, GitHub caído…), queda este.
 say "No se pudo comprobar si hay versiones nuevas (¿sin conexión a Internet?)" >/dev/null
 
-REPO="$(python3 -c 'import json; print(json.load(open("/usr/share/mobilelogin/project.json"))["repo"])')"
+REPO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["repo"])' "$PROJECT_JSON")"
 KIND="$(pkg_kind)"
 PKG="$(pkg_name)"
 case "$KIND" in
   deb) INSTALLED="$(dpkg-query -W -f='${Version}' mobilelogin)" ;;
   rpm) INSTALLED="$(rpm -q --qf '%{VERSION}' mobilelogin)" ;;
 esac
-LATEST="$(curl -fsSL --max-time 30 -H 'Accept: application/vnd.github+json' \
-  "https://api.github.com/repos/$REPO/releases/latest" \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')"
+# Sin Internet o GitHub caído: salida 75, y el servicio vuelve a probar a los 10 minutos (no solo a las 6 h).
+RELEASE="$(curl -fsSL --proto '=https' --proto-redir '=https' --max-time 30 -H 'Accept: application/vnd.github+json' \
+  "https://api.github.com/repos/$REPO/releases/latest")" || exit 75
+LATEST="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))' <<<"$RELEASE")"
 [[ "$LATEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Versión publicada no reconocida"
 
 # ¿LATEST es más nueva que la instalada? (comparación de versiones X.Y.Z)
@@ -94,13 +101,31 @@ if ! newer "$LATEST" "$INSTALLED"; then
   exit 0
 fi
 
+# Una versión que ya falló en este equipo no se vuelve a instalar sola; una más nueva, sí.
+mkdir -p "$STATE/last-good" && chmod 700 "$STATE" "$STATE/last-good" 2>/dev/null || true
+if [[ "$(cat "$STATE/failed-version" 2>/dev/null)" == "$LATEST" && "${1:-}" != --retry-failed ]]; then
+  say "La versión $LATEST ya falló en este equipo y no se vuelve a instalar sola (hay otra más nueva cuando salga)"
+  exit 0
+fi
+
+# Copia del paquete que está instalado ahora, si la tenemos (se guardó al instalarlo con este programa o
+# con install.sh). Sin ella no hay vuelta atrás.
+PREV=""
+if [[ "$(cat "$STATE/last-good/version" 2>/dev/null)" == "$INSTALLED" && -s "$STATE/last-good/$PKG" ]]; then
+  PREV="$STATE/last-good/$PKG"
+fi
+# Con «contraseña y móvil» activado, un servicio roto deja sin sudo: sin poder volver atrás no se actualiza solo.
+if [[ -z "$PREV" ]] && [[ -x "$GDM" ]] && "$GDM" status-all 2>/dev/null | grep -q ' strict$'; then
+  fail "Hay «contraseña y móvil» activado y no hay copia de la versión instalada para volver atrás: no se actualiza solo. Actualiza con la instalación verificada del README."
+fi
+
 say "Actualizando MobileLogin $INSTALLED → $LATEST"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 BASE="https://github.com/$REPO/releases/download/v$LATEST"
-curl -fsSL --max-time 300 -o "$TMP/$PKG" "$BASE/$PKG"
-curl -fsSL --max-time 30 -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS"
-curl -fsSL --max-time 30 -o "$TMP/SHA256SUMS.sig" "$BASE/SHA256SUMS.sig" \
+curl -fsSL --proto '=https' --proto-redir '=https' --max-time 300 -o "$TMP/$PKG" "$BASE/$PKG"
+curl -fsSL --proto '=https' --proto-redir '=https' --max-time 30 -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS"
+curl -fsSL --proto '=https' --proto-redir '=https' --max-time 30 -o "$TMP/SHA256SUMS.sig" "$BASE/SHA256SUMS.sig" \
   || fail "La versión $LATEST no está firmada; no se instala"
 check_signed "$TMP" "$PUBKEY" "$PKG" \
   || fail "La versión $LATEST no supera la comprobación de firma; no se instala"
@@ -108,14 +133,49 @@ verify_pkg "$TMP/$PKG" "$LATEST" \
   || fail "El paquete descargado no es mobilelogin $LATEST; no se instala"
 say "Instalando MobileLogin $LATEST…" >/dev/null
 
-case "$KIND" in
-  deb)
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o DPkg::Lock::Timeout=600 \
-      -o Dpkg::Options::=--force-confold "$TMP/$PKG" ;;
-  rpm)
-    # El paquete ya está verificado con la firma de MobileLogin (no lleva firma GPG de RPM).
-    if command -v dnf >/dev/null; then dnf install -y -q "$TMP/$PKG"
-    elif command -v zypper >/dev/null; then zypper --non-interactive install --allow-unsigned-rpm "$TMP/$PKG"
-    else rpm -U "$TMP/$PKG"; fi ;;
-esac
-say "MobileLogin actualizado a $LATEST"
+# Instala un paquete ya verificado. $2 = «down» para permitir una versión anterior (vuelta atrás).
+install_pkg() {
+  local f="$1" mode="${2:-up}"
+  case "$KIND" in
+    deb)
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o DPkg::Lock::Timeout=600 \
+        -o Dpkg::Options::=--force-confold $([[ "$mode" == down ]] && echo --allow-downgrades) "$f" ;;
+    rpm)
+      # El paquete ya está verificado con la firma de MobileLogin (no lleva firma GPG de RPM).
+      if command -v dnf >/dev/null; then dnf $([[ "$mode" == down ]] && echo downgrade || echo install) -y -q "$f"
+      elif command -v zypper >/dev/null; then zypper --non-interactive install --oldpackage --allow-unsigned-rpm "$f"
+      else rpm -U --oldpackage "$f"; fi ;;
+  esac
+}
+# ¿Arranca el servicio y responde? Hasta 30 s.
+healthy() {
+  local i
+  for i in $(seq 1 15); do
+    if systemctl is-active --quiet mobilelogind && "$CTL" info >/dev/null 2>&1; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
+# Guarda el paquete que acaba de funcionar como «último bueno».
+remember() {
+  rm -f "$STATE"/last-good/*
+  cp "$1" "$STATE/last-good/$PKG" && printf '%s\n' "$2" > "$STATE/last-good/version" || true
+}
+
+if install_pkg "$TMP/$PKG" up && healthy; then
+  remember "$TMP/$PKG" "$LATEST"
+  rm -f "$STATE/failed-version"
+  say "MobileLogin actualizado a $LATEST"
+  exit 0
+fi
+
+# La versión nueva no se instaló o el servicio no arranca: se anota y se vuelve a la anterior.
+printf '%s\n' "$LATEST" > "$STATE/failed-version"
+if [[ -z "$PREV" ]]; then
+  fail "La versión $LATEST no arranca y no hay copia de la $INSTALLED para volver atrás. Si no puedes usar sudo: docs/modo-estricto.md"
+fi
+say "La versión $LATEST no arranca: se vuelve a la $INSTALLED…" >/dev/null
+if install_pkg "$PREV" down && healthy; then
+  fail "La versión $LATEST no arrancó en este equipo; se ha vuelto a la $INSTALLED. No se intentará de nuevo esa versión."
+fi
+fail "La versión $LATEST no arranca y la vuelta a la $INSTALLED tampoco funcionó. Recuperación: docs/modo-estricto.md"

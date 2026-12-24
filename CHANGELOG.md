@@ -4,6 +4,34 @@ Cada versión publicada lleva aquí lo que cambió y lo que se corrigió. Estas 
 descripción de cada versión en «Releases» (`scripts/notas-version.sh vX.Y.Z`). Al preparar una versión
 nueva, se añade su sección **antes** de firmarla y publicarla.
 
+## Próxima versión (sin publicar)
+
+**Corregido**
+- **La app rechazaba sola** una solicitud cuando la huella se interrumpía (pantalla apagada, tiempo, tocar fuera): el PC mostraba «Acceso rechazado en el móvil» sin que tocaras nada. Ahora solo rechaza el botón «Rechazar»; la solicitud sigue pendiente y hay un botón «Usar la huella».
+- **El anuncio del PC en la red (mDNS) se reiniciaba cada 5 segundos** desde la 0.3.1 en Ubuntu 26.04 y dejaba trazas de «error del sistema».
+- «Contraseña y móvil» ya no se puede activar si hay una línea antes de la contraseña que se salta el móvil (por ejemplo, `pam_u2f` con `sufficient`); `@include common-auth` pasa a `substack`.
+- Nombres de usuario de dominio (`ana@empresa.com`, `PC$`) pueden usar el móvil.
+- Al desinstalar, si MobileLogin no pudo quitarse de una pila PAM, se quita su línea para no dejar sin `sudo`.
+- La app del móvil: una segunda solicitud con la pantalla abierta ya aparece; al girar la pantalla vuelve a pedir la huella; sin permiso de cámara lleva a los ajustes de la app; un rechazo pasajero del PC se reintenta; las notificaciones de la app ya no ponen punto sobre el icono.
+
+**Novedades**
+- **De dónde viene cada solicitud:** la IP de quien intenta entrar por SSH se ve en el móvil. Avisos al elegir «Móvil o contraseña» en SSH.
+- **«No he sido yo»** (pantalla y notificación): se anota en el PC. El PC deja de molestar al móvil pasadas 10 solicitudes por minuto.
+- Al vincular un móvil, la app de escritorio pregunta «¿Es tu móvil?» y los otros móviles reciben un aviso.
+- **Alias por PC** en el móvil, lista «Por aprobar» y botón «Reintentar».
+- **El PC se actualiza con vuelta atrás:** guarda el paquete anterior y, si el nuevo no arranca, vuelve a él y no lo reintenta. Si no hay Internet al arrancar, vuelve a buscar a los 10 minutos.
+- La app de escritorio avisa cuando el programa se ha actualizado, con un botón «Reiniciar».
+- App de escritorio: botón «Probar ahora», «Comprobación de seguridad» (qué deja pasar sin el móvil), resumen que mira también móviles y modo estricto, listas sin parpadeo.
+- En «contraseña y móvil», el PC espera hasta 12 segundos a que reconecte un móvil vinculado.
+- **El PC se anuncia en la red aunque no haya avahi** (servidores y distribuciones mínimas): `mobilelogin-mdns` responde por sí mismo (solo Python estándar) y cede el anuncio a avahi si aparece. Comprobado con un Samsung A7: con una dirección guardada equivocada, el móvil encontró el PC y la corrigió.
+- **El móvil vuelve a conectar antes cuando el servicio del PC se reinicia:** si la conexión es rechazada ya no pierde 6 s buscando por mDNS en cada intento, y espera menos entre los primeros reintentos (medido en un Samsung A7: de hasta 126 s a unos segundos en caídas cortas; ver `docs/medidas-reconexion-a7.md`).
+- **Móvil: actualización desde GitHub** (Ajustes › «Buscar actualización en GitHub»): comprueba la firma Ed25519 del proyecto y la suma antes de entregar la APK a Android.
+- **Móvil rediseñado en secciones:** Resumen, Mis PC, Actividad y Ajustes.
+- **Contraseña y móvil también al iniciar sesión (opcional):** en la pantalla de inicio y bloqueo y en la consola de texto, con confirmación y avisos de recuperación; nunca se activa solo.
+- **Endurecimiento opcional** en la app de escritorio: sudo y las ventanas de administrador sin recordar la autorización, quitar un móvil solo con administrador, y activar o desactivar las actualizaciones automáticas.
+- Avisos en el PC: parche de seguridad del móvil muy antiguo y atestación revocada por Google después de vincular; estado de la app de cada móvil (al día, disponible, necesaria).
+- Compatibilidad entre versiones: el PC ignora los mensajes que no conoce y admite el protocolo anterior; un paquete puede exigir una versión mínima de la app.
+
 ## v0.3.3
 
 **Mejoras**
@@ -68,3 +96,34 @@ nueva, se añade su sección **antes** de firmarla y publicarla.
 ## v0.2.6
 
 - **Aprobar con el móvil también `sudo` y las ventanas de administrador**, además de la pantalla de inicio y de bloqueo.
+
+## v0.2.5
+
+- Versión de prueba de la actualización automática (sin cambios para el usuario).
+
+## v0.2.4
+
+- **Arreglo del actualizador automático del PC**, que no llegaba a instalar la versión nueva.
+
+## v0.2.3
+
+- Versión de prueba de la actualización automática (sin cambios para el usuario). Restaura las versiones de las dependencias del `Cargo.lock`.
+
+## v0.2.2
+
+- **Actualizaciones automáticas:** el PC busca versiones nuevas y las instala solo, y la app del móvil se actualiza en silencio con la que trae el PC.
+
+## v0.2.1
+
+- Correcciones de la auditoría de seguridad y de estabilidad.
+- App de escritorio: botón **Arrancar** cuando el servicio está detenido.
+
+## v0.2.0
+
+- Icono propio de MobileLogin.
+- **La app del móvil se actualiza desde el PC.**
+- Menos consumo de batería en el móvil.
+
+## v0.1.0
+
+- Primera versión: **inicio de sesión en Linux (Ubuntu, GNOME) aprobado con la huella en Android.**

@@ -4,6 +4,12 @@
 # Necesita gcc libpam0g-dev pamtester strace python3.
 set -u
 [[ $EUID -eq 0 ]] || { echo "ejecútalo como root, en una VM"; exit 2; }
+# Este guion crea usuarios, toca /etc/pam.d y para o sustituye servicios: solo en una máquina virtual o contenedor desechable.
+if ! systemd-detect-virt -q 2>/dev/null && [[ "${ML_ES_UNA_VM:-}" != 1 ]]; then
+  echo "Este guion modifica el sistema (usuarios, PAM, servicios): ejecútalo SOLO en una VM o contenedor desechable." >&2
+  echo "Si lo es y no se detecta como tal, repite con ML_ES_UNA_VM=1." >&2
+  exit 2
+fi
 cd "$(dirname "$0")/.."
 d=$(mktemp -d); fallos=0
 trap 'kill $P_hang $P_close $P_approve 2>/dev/null; rm -f /etc/pam.d/mlt; rm -rf "$d"' EXIT

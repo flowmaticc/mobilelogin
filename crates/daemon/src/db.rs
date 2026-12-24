@@ -74,14 +74,26 @@ pub fn open(path: &Path) -> Result<Connection> {
     let c = Connection::open(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     c.execute_batch(SCHEMA)?;
-    // Columna añadida en una versión posterior. Solo se ignora «ya existe»; cualquier otro
-    // error (disco lleno, base dañada) se comunica.
-    if let Err(e) = c.execute("ALTER TABLE devices ADD COLUMN app_version TEXT", []) {
-        if !e.to_string().contains("duplicate column name") {
-            return Err(e.into());
+    migrate_columns(&c)?;
+    Ok(c)
+}
+
+/// Columnas añadidas en versiones posteriores. Solo se ignora «ya existe»; cualquier otro error (disco lleno, base
+/// dañada) se comunica.
+fn migrate_columns(c: &Connection) -> Result<()> {
+    for col in [
+        "att_serials TEXT",                                // series de la atestación al vincular (revocación posterior)
+        "att_revoked_noted INTEGER NOT NULL DEFAULT 0",    // ya se avisó de una revocación
+        "app_version_code INTEGER",
+        "app_version TEXT",
+    ] {
+        if let Err(e) = c.execute(&format!("ALTER TABLE devices ADD COLUMN {col}"), []) {
+            if !e.to_string().contains("duplicate column name") {
+                return Err(e.into());
+            }
         }
     }
-    Ok(c)
+    Ok(())
 }
 
 /// Identificador estable de este equipo; se crea la primera vez.
@@ -200,6 +212,7 @@ pub fn take_pairing(c: &Connection, secret_hash: &str) -> Result<Option<String>>
     Ok(None)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn insert_device(
     c: &Connection,
     id: &str,
@@ -208,12 +221,30 @@ pub fn insert_device(
     auth_pubkey: &str,
     conn_pubkey: &str,
     attestation: &str,
+    serials: &str,
 ) -> Result<()> {
     c.execute(
-        "INSERT INTO devices (id, name, user, auth_pubkey, conn_pubkey, attestation, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![id, name, user, auth_pubkey, conn_pubkey, attestation, now()],
+        "INSERT INTO devices (id, name, user, auth_pubkey, conn_pubkey, attestation, created_at, att_serials)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![id, name, user, auth_pubkey, conn_pubkey, attestation, now(), serials],
     )?;
+    Ok(())
+}
+
+/// Móviles activos con atestación verificada de los que aún no se avisó de una revocación: (id, usuario, serie).
+pub fn devices_to_recheck(c: &Connection) -> Result<Vec<(String, String, Vec<String>)>> {
+    let mut st = c.prepare(
+        "SELECT id, user, att_serials FROM devices WHERE revoked_at IS NULL AND att_revoked_noted = 0 AND att_serials IS NOT NULL AND att_serials != ''",
+    )?;
+    let rows = st.query_map([], |r| {
+        let serials: String = r.get(2)?;
+        Ok((r.get(0)?, r.get(1)?, serials.split(',').map(str::to_string).collect()))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn mark_revoked_noted(c: &Connection, id: &str) -> Result<()> {
+    c.execute("UPDATE devices SET att_revoked_noted = 1 WHERE id = ?1", [id])?;
     Ok(())
 }
 
@@ -239,7 +270,7 @@ pub fn device_active(c: &Connection, id: &str) -> Result<bool> {
 
 pub fn list_devices(c: &Connection) -> Result<Vec<DeviceInfo>> {
     let mut st = c.prepare(
-        "SELECT id, name, user, attestation, created_at, revoked_at, app_version FROM devices ORDER BY created_at",
+        "SELECT id, name, user, attestation, created_at, revoked_at, app_version, app_version_code FROM devices ORDER BY created_at",
     )?;
     let rows = st.query_map([], |r| {
         Ok(DeviceInfo {
@@ -250,10 +281,17 @@ pub fn list_devices(c: &Connection) -> Result<Vec<DeviceInfo>> {
             created_at: r.get(4)?,
             revoked_at: r.get(5)?,
             app_version: r.get(6)?,
+            app_version_code: r.get(7)?,
+            app_status: None,
             connected: false,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn set_app_version_code(c: &Connection, id: &str, code: i64) -> Result<()> {
+    c.execute("UPDATE devices SET app_version_code = ?2 WHERE id = ?1", params![id, code])?;
+    Ok(())
 }
 
 pub fn set_app_version(c: &Connection, id: &str, version: &str) -> Result<()> {
@@ -427,6 +465,21 @@ pub fn consume(c: &Connection, id: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn revisar_la_revocacion_de_los_moviles_vinculados() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        migrate_columns(&c).unwrap();
+        insert_device(&c, "d1", "Pixel", "ana", "a", "c", "verificada", "aa,bb").unwrap();
+        insert_device(&c, "d2", "Simulador", "ana", "a2", "c2", "sin verificar", "").unwrap();
+        let todo = devices_to_recheck(&c).unwrap();
+        assert_eq!(todo.len(), 1, "solo el que tiene números de serie de atestación");
+        assert_eq!(todo[0].0, "d1");
+        assert_eq!(todo[0].2, vec!["aa".to_string(), "bb".to_string()]);
+        mark_revoked_noted(&c, "d1").unwrap();
+        assert!(devices_to_recheck(&c).unwrap().is_empty(), "ya avisado: no se repite");
+    }
 
     #[test]
     fn el_codigo_de_emparejamiento_se_comprueba_sin_gastarlo() {

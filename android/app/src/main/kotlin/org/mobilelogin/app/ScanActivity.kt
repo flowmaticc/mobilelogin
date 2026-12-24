@@ -101,7 +101,12 @@ class ScanActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
-            hint.text = "Sin permiso de cámara no se puede escanear. También puedes abrir el QR con la cámara del sistema."
+            // A5: la cámara del sistema NO sirve (la app del PC lo desaconseja); se ofrece dar el permiso.
+            hint.text = "Sin permiso de cámara no se puede escanear el código. Toca aquí para dar el permiso en los ajustes de la app."
+            hint.setOnClickListener {
+                startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(android.net.Uri.fromParts("package", packageName, null)))
+            }
         }
     }
 

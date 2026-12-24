@@ -13,6 +13,9 @@ contraseña; añadir un móvil o activar el inicio de sesión sí (pkexec / polk
 import json
 import os
 import pwd
+import re
+import subprocess
+import sys
 import time
 
 import gi
@@ -206,6 +209,9 @@ EVENTS = {
     "action_unpair": ("Móvil quitado desde el propio móvil", "minus", "", "mov"),
     "action_rejected": ("Acción del móvil rechazada por seguridad", "warn", "bad", "seg"),
     "token_issued": ("Token de entrada emitido", "lock", "", "acc"),
+    "request_reported": ("Rechazado como «No he sido yo»", "warn", "bad", "seg"),
+    "attestation_revoked": ("Google ha revocado la atestación de un móvil: considera quitarlo", "warn", "bad", "seg"),
+    "request_rate_limited": ("Demasiadas solicitudes seguidas: se pidió la contraseña", "warn", "warn", "seg"),
 }
 
 
@@ -254,17 +260,19 @@ def changed_files(out):
     return changed
 
 
-# Sitios donde interviene el móvil (ver mobilelogin-gdm). El último campo dice si admite
-# «contraseña y móvil» (la pantalla de inicio no: queda para recuperar el equipo).
+# Sitios donde interviene el móvil (ver mobilelogin-gdm). El último campo dice si es un desplegable de tres modos
+# (todos lo son; «contraseña y móvil» en la pantalla de inicio y la consola es opcional y pide confirmación).
 SITES = [
     ("gdm", "Pantalla de inicio y de bloqueo",
-     "Al entrar o desbloquear: escribe la contraseña o aprueba en el móvil", False),
+     "Al entrar o desbloquear: la contraseña, el móvil, o las dos cosas", True),
     ("sudo", "Comandos de administrador (sudo)",
      "En la terminal", True),
     ("polkit", "Ventanas de administrador",
      "Instalar programas, cambiar ajustes del sistema…", True),
     ("ssh", "Acceso remoto (SSH)",
      "Entradas por SSH con contraseña (servidores)", True),
+    ("login", "Consola de texto (login)",
+     "Las terminales a pantalla completa (Ctrl+Alt+F3)", True),
 ]
 # Opciones de los sitios con tres modos, en el orden del desplegable.
 MODES = [("off", "Solo contraseña"), ("on", "Móvil o contraseña"), ("strict", "Contraseña y móvil")]
@@ -344,6 +352,7 @@ class PairDialog(Adw.Dialog):
             if new:
                 self.window.toast(f"«{new[0]['name']}» añadido. Ya puedes iniciar sesión con él.")
                 self.window.reload()
+                self.window.confirm_new_device(new[0])
                 self.close()
 
         run([CTL, "devices", "--json"], got)
@@ -370,6 +379,10 @@ class Window(Adw.ApplicationWindow):
         super().__init__(application=app, title="MobileLogin", default_width=1040, default_height=720)
         self.set_size_request(340, 420)
         self.devices = []
+        self.site_state = {}  # sitio → off|on|strict, según «status-all»
+        self.devices_loaded = False
+        self._dev_sig = self._audit_sig = None  # para no rehacer las listas si no cambió nada
+        self.request_service = {}  # id de solicitud → servicio, para el historial
         self.device_rows = []
         self.activity_rows = []
         self.recent_rows = []
@@ -388,10 +401,18 @@ class Window(Adw.ApplicationWindow):
         bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 720sp"))
         bp.add_setter(self.split, "collapsed", True)
         self.add_breakpoint(bp)
-        self.toasts.set_child(self.split)
+        # U5: franja «se ha actualizado» arriba, solo cuando cambia la versión del paquete instalado.
+        self.update_banner = Adw.Banner(title="", button_label="Reiniciar", revealed=False)
+        self.update_banner.connect("button-clicked", lambda _b: self.restart_app())
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        outer.append(self.update_banner)
+        self.split.set_vexpand(True)
+        outer.append(self.split)
+        self.toasts.set_child(outer)
         self.set_content(self.toasts)
+        GLib.timeout_add_seconds(15, self.check_package_version)
 
-        self.select("inicio")
+        self.select(os.environ.pop("ML_OPEN_PAGE", "inicio") if os.environ.get("ML_OPEN_PAGE") in self.nav_rows else "inicio")
         self.reload()
         self.check_integrity()  # una vez al abrir (lee todos los archivos del paquete)
         GLib.timeout_add_seconds(10, lambda: (self.reload(), True)[1])
@@ -471,6 +492,30 @@ class Window(Adw.ApplicationWindow):
 
     def select(self, key):
         self.nav.select_row(self.nav_rows[key])
+
+    # ------------------------------------------------------------ U5: actualizar con la app abierta
+
+    def check_package_version(self):
+        """Si el paquete se actualizó con la app abierta, esta sigue siendo la versión vieja: se avisa."""
+        new = project().get("version", "")
+        if new and new != PROJECT.get("version", "") and not self.update_banner.get_revealed():
+            self.update_banner.set_title(f"MobileLogin se ha actualizado a la versión {new}. Reinicia la app para usarla.")
+            self.update_banner.set_revealed(True)
+        return True
+
+    def restart_app(self):
+        # Con un diálogo abierto (p. ej. el QR de vinculación) no se reinicia: se perdería lo que se está haciendo.
+        dlg = self.get_visible_dialog() if hasattr(self, "get_visible_dialog") else None
+        if dlg is not None:
+            return self.toast("Cierra primero el diálogo abierto y vuelve a pulsar «Reiniciar»")
+        page = self.nav.get_selected_row().key if self.nav.get_selected_row() else "inicio"
+        env = dict(os.environ, ML_OPEN_PAGE=page)
+        try:
+            # Se arranca la nueva después de que esta se cierre (es de instancia única).
+            subprocess.Popen(["sh", "-c", 'sleep 1; exec "$0"', sys.argv[0]], env=env, start_new_session=True)
+        except OSError as e:
+            return self.toast(f"No se pudo reiniciar: {e}")
+        self.get_application().quit()
 
     def on_nav(self, _box, row):
         if row is None:
@@ -601,9 +646,11 @@ class Window(Adw.ApplicationWindow):
         note = Gtk.Box(spacing=10, css_classes=["ml-note"])
         note.append(icon("shield", AMBER, 18))
         note.append(Gtk.Label(wrap=True, xalign=0, hexpand=True, use_markup=True, label=(
-            "<b>Siempre podrás recuperar el equipo.</b> La pantalla de inicio y la consola de texto nunca exigen "
-            "el móvil. Si pierdes el móvil mientras usas «Contraseña y móvil» en sudo, SSH o las ventanas de "
-            "administrador, entra desde la consola y elige «Solo contraseña».")))
+            "<b>Si pierdes el móvil, necesitas una puerta que no lo pida.</b> Con «Contraseña y móvil» solo en SSH, "
+            "entra y cámbialo desde aquí. Con «Contraseña y móvil» en <b>sudo</b> y en las <b>ventanas de "
+            "administrador</b> no podrás cambiarlo desde la sesión. Y si lo pones en la <b>pantalla de inicio</b> y "
+            "en la <b>consola</b>, no queda ninguna entrada local sin móvil. Para esos casos hay que arrancar en el "
+            "modo de recuperación (ver «docs/modo-estricto.md»). Cada sitio es opcional.")))
         sites.add(note)
         modes = Adw.PreferencesGroup(title="Qué significa cada modo")
         for title, sub in (
@@ -612,7 +659,114 @@ class Window(Adw.ApplicationWindow):
                 ("Contraseña y móvil", "Después de la contraseña hace falta aprobar en el móvil; sin móvil o sin red, "
                                        "no se entra por ese sitio.")):
             modes.add(Adw.ActionRow(title=title, subtitle=sub))
-        return self.page(sites, modes)
+        test = Adw.PreferencesGroup(
+            title="Probar ahora",
+            description="Envía una solicitud de prueba a tu móvil sin activar ni cambiar nada en el PC.")
+        trow = Adw.ActionRow(title="Solicitud de prueba", subtitle="Apruébala o recházala en el móvil: solo comprueba que llega.")
+        self.test_btn = Gtk.Button(label="Probar ahora", valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
+        self.test_btn.connect("clicked", self.on_test)
+        trow.add_suffix(self.test_btn)
+        test.add(trow)
+        # «Root protegido»: comprobación de solo lectura de lo que deja pasar sin el móvil (docs/propuestas.md).
+        self.diag_group = Adw.PreferencesGroup(
+            title="Comprobación de seguridad",
+            description="Mira, sin cambiar nada, qué formas de ser administrador no pasan por el móvil. "
+                        "Pide la contraseña porque lee ficheros protegidos.")
+        self.diag_rows = []
+        drow = Adw.ActionRow(title="Comprobar ahora", subtitle="sudo sin contraseña, root, SSH, grupos, disco cifrado…")
+        self.diag_btn = Gtk.Button(label="Comprobar", valign=Gtk.Align.CENTER)
+        self.diag_btn.connect("clicked", self.on_diag)
+        drow.add_suffix(self.diag_btn)
+        self.diag_group.add(drow)
+        # Endurecimientos opcionales (todos desactivados por defecto salvo las actualizaciones automáticas).
+        hard = Adw.PreferencesGroup(
+            title="Endurecimiento opcional",
+            description="Cada uno se activa por separado y se deshace aquí mismo. Piden la contraseña de administrador.")
+        self.harden_switches = {}
+        for hid, title, sub in (
+                ("sudo-sin-recordar", "sudo no recuerda la autorización",
+                 "Cada orden con sudo vuelve a pasar por la contraseña (y por el móvil, si lo exiges)"),
+                ("polkit-sin-recordar", "Las ventanas de administrador no recuerdan la autorización",
+                 "Activar sitios o añadir móviles pide la contraseña cada vez, no cada pocos minutos"),
+                ("quitar-solo-admin", "Quitar un móvil exige administrador",
+                 "Un programa tuyo no puede quitar tus móviles (y dejarte sin sudo en «Contraseña y móvil»)"),
+                ("actualizar", "Actualizar MobileLogin automáticamente",
+                 "Instala solo las versiones firmadas por el proyecto; si falla el arranque, vuelve a la anterior")):
+            row = Adw.SwitchRow(title=title, subtitle=sub)
+            row.connect("notify::active", self.on_harden, hid)
+            hard.add(row)
+            self.harden_switches[hid] = row
+        run([GDM, "harden-status"], self.got_harden)
+        return self.page(sites, modes, test, hard, self.diag_group)
+
+    def got_harden(self, ok, out, _err):
+        if not ok:
+            return
+        self.harden_busy = True
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] in self.harden_switches:
+                self.harden_switches[parts[0]].set_active(parts[1] == "on")
+        self.harden_busy = False
+
+    def on_harden(self, row, _pspec, hid):
+        if getattr(self, "harden_busy", False):
+            return
+        want = row.get_active()
+        row.set_sensitive(False)
+
+        def done(ok, _out, err):
+            row.set_sensitive(True)
+            if ok:
+                self.toast(f"{row.get_title()}: {'activado' if want else 'desactivado'}")
+            elif "126" not in err:
+                self.toast(friendly_error(err))
+            run([GDM, "harden-status"], self.got_harden)
+        run(["pkexec", GDM, "harden", hid, "on" if want else "off"], done)
+
+    def on_diag(self, btn):
+        btn.set_sensitive(False)
+        btn.set_label("Comprobando…")
+
+        def done(ok, out, err):
+            btn.set_sensitive(True)
+            btn.set_label("Comprobar")
+            if not ok:
+                if "126" not in err:
+                    self.toast(friendly_error(err))
+                return
+            for r in self.diag_rows:
+                self.diag_group.remove(r)
+            self.diag_rows = []
+            order = {"aviso": 0, "info": 1, "ok": 2}
+            lines = [l.split("|", 3) for l in out.splitlines() if l.count("|") >= 3]
+            for level, _id, title, detail in sorted(lines, key=lambda x: order.get(x[0], 3)):
+                row = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=GLib.markup_escape_text(detail))
+                kind, ico = {"aviso": ("warn", "warn"), "ok": ("ok", "check")}.get(level, ("", "shield"))
+                row.add_prefix(circle_icon(ico, kind))
+                self.diag_group.add(row)
+                self.diag_rows.append(row)
+        run(["pkexec", GDM, "diag"], done)
+
+    def on_test(self, btn):
+        btn.set_sensitive(False)
+        btn.set_label("Esperando al móvil…")
+
+        def done(ok, out, err):
+            btn.set_sensitive(True)
+            btn.set_label("Probar ahora")
+            last = (out or "").strip().splitlines()[-1:] or [""]
+            if ok:
+                self.toast("Prueba aprobada en el móvil: todo funciona")
+            elif "126" in err:
+                return  # autenticación cancelada
+            elif "Denied" in last[0] or "Expired" in last[0] or "NoDevice" in last[0]:
+                self.toast({"Denied": "Rechazada en el móvil", "Expired": "El móvil no respondió a tiempo",
+                            "NoDevice": "No hay ningún móvil conectado"}[next(k for k in ("Denied", "Expired", "NoDevice") if k in last[0])])
+            else:
+                self.toast(friendly_error(err))
+            self.reload()
+        run(["pkexec", CTL, "test", "--user", USER, "--service", "mobilelogin-test", "--timeout", "25"], done)
 
     def page_redes(self):
         self.net_group = Adw.PreferencesGroup(
@@ -848,17 +1002,37 @@ class Window(Adw.ApplicationWindow):
         self.service_row.set_subtitle("En marcha" if active else "Detenido: el móvil no podrá aprobar accesos")
         self.swap_icon(self.service_icon_box, "check" if active else "warn", GREEN if active else AMBER)
         self.service_btn.set_visible(not active)
-        # Resumen
-        self.swap_icon(self.status_icon_box, "check" if active else "warn", GREEN if active else RED, 22)
-        self.status_title.set_label("Todo en orden" if active else "El servicio MobileLogin no está en marcha")
-        self.status_text.set_label("El servicio está en marcha y tu contraseña siempre funciona como respaldo."
-                                   if active else "El móvil no podrá aprobar accesos; la contraseña sigue funcionando.")
-        self.status_btn.set_visible(not active)
-        if active:
-            self.status_box.remove_css_class("bad")
-        else:
-            self.status_box.add_css_class("bad")
+        self.refresh_status()
         self.foot.set_label(f"MobileLogin {PROJECT.get('version', '')}\n" + ("Servicio en marcha" if active else "Servicio detenido"))
+
+    def refresh_status(self):
+        """Resumen de la portada: mira el servicio, los móviles y los sitios con «contraseña y móvil»."""
+        active = self.service_active
+        if active is None:
+            return
+        activos = [d for d in self.devices if not d.get("revoked_at")]
+        conectados = sum(1 for d in activos if d.get("connected"))
+        estrictos = [s for s, m in self.site_state.items() if m == "strict"]
+        icon_name, color, bad = "check", GREEN, False
+        if not active:
+            title, text, icon_name, color, bad = ("El servicio MobileLogin no está en marcha",
+                "El móvil no podrá aprobar accesos; la contraseña sigue funcionando.", "warn", RED, True)
+        elif estrictos and not conectados:
+            title, text, icon_name, color = ("Ningún móvil conectado",
+                "Hay sitios con «Contraseña y móvil»: sin un móvil conectado no se podrá entrar por ellos.", "warn", AMBER)
+        elif self.devices_loaded and not activos:
+            title, text, icon_name, color = ("Falta vincular un móvil",
+                "El servicio está en marcha, pero no hay ningún móvil vinculado. Pulsa «Añadir móvil».", "warn", AMBER)
+        else:
+            title, text = ("Todo en orden", "El servicio está en marcha y tu contraseña siempre funciona como respaldo.")
+        self.swap_icon(self.status_icon_box, icon_name, color, 22)
+        self.status_title.set_label(title)
+        self.status_text.set_label(text)
+        self.status_btn.set_visible(not active)
+        if bad:
+            self.status_box.add_css_class("bad")
+        else:
+            self.status_box.remove_css_class("bad")
 
     def on_restart(self, btn):
         btn.set_sensitive(False)
@@ -875,6 +1049,8 @@ class Window(Adw.ApplicationWindow):
 
     def got_gdm(self, ok, out, _err):
         state = dict(line.split(None, 1) for line in out.splitlines() if " " in line) if ok else {}
+        self.site_state = {k: v.strip() for k, v in state.items()}
+        self.refresh_status()
         self.switch_busy = True
         for site, row in self.site_switches.items():
             mode = state.get(site, "").strip()
@@ -886,7 +1062,7 @@ class Window(Adw.ApplicationWindow):
         self.switch_busy = False
         on_sites = [s for s, m in state.items() if m.strip() in ("on", "strict")]
         self.stat_sites.set_label(f"{len(on_sites)} de {len(state)}" if state else "—")
-        short = {"gdm": "inicio y bloqueo", "sudo": "sudo", "polkit": "administrador", "ssh": "SSH"}
+        short = {"gdm": "inicio y bloqueo", "sudo": "sudo", "polkit": "administrador", "ssh": "SSH", "login": "consola"}
         self.stat_sites_names.set_label(", ".join(short.get(s, s) for s in on_sites) if on_sites
                                         else ("Ninguno: solo contraseña" if state else " "))
 
@@ -894,14 +1070,49 @@ class Window(Adw.ApplicationWindow):
         if self.switch_busy:
             return
         mode = MODES[row.get_selected()][0]
+        if site == "ssh" and mode == "on":
+            # S1: en SSH, «Móvil o contraseña» hace sonar el móvil de quien conozca tu usuario.
+            dlg = Adw.AlertDialog(
+                heading="¿Usar «Móvil o contraseña» en SSH?",
+                body=("Con este modo, cualquiera que conozca tu nombre de usuario puede intentar entrar por SSH y "
+                      "hacer sonar tu móvil <b>sin saber tu contraseña</b>: si apruebas, entra. La solicitud "
+                      "enseña la <b>dirección IP de origen</b>; apruébala solo si la reconoces.\n\n"
+                      "Para SSH es más seguro «Contraseña y móvil»."),
+                body_use_markup=True)
+            dlg.add_response("cancel", "Cancelar")
+            dlg.add_response("ok", "Usarlo igualmente")
+            dlg.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE)
+            dlg.set_close_response("cancel")
+
+            def answered_ssh(_d, response):
+                if response == "ok":
+                    self.apply_site(row, site, "on")
+                else:
+                    run([GDM, "status-all"], self.got_gdm)
+            dlg.connect("response", answered_ssh)
+            return dlg.present(self)
         if mode != "strict":
             return self.apply_site(row, site, mode)
-        dlg = Adw.AlertDialog(
-            heading="¿Exigir también el móvil?",
-            body=("Con «Contraseña y móvil», además de la contraseña habrá que aprobar en el móvil. "
+        if site in ("gdm", "login"):
+            return self.confirm_strict_login(row, site)
+        avisos = []
+        if not [d for d in self.devices if not d.get("revoked_at")]:
+            avisos.append("<b>No hay ningún móvil vinculado:</b> en cuanto lo actives, no podrás entrar por este "
+                          "sitio. Vincula uno primero o desactívalo después desde la consola de recuperación.")
+        otro = {"sudo": "polkit", "polkit": "sudo"}.get(site)
+        if otro and otro in self.site_state and self.site_state[otro] != "strict":
+            nombre = {"sudo": "sudo", "polkit": "las ventanas de administrador"}[otro]
+            avisos.append(f"<b>{nombre[0].upper() + nombre[1:]} seguirá pidiendo solo la contraseña.</b> "
+                          "Con ella se puede quitar este requisito desde ahí. Para que sirva, actívalo también "
+                          "en ese sitio.")
+        cuerpo = ("Con «Contraseña y móvil», además de la contraseña habrá que aprobar en el móvil. "
                   "Si pierdes el móvil, no hay red o el servicio falla, NO podrás usar ese acceso.\n\n"
-                  "Para recuperar el equipo quedan la pantalla de inicio y la consola de texto con tu "
-                  "contraseña, y el modo de recuperación del arranque (ver «docs/modo-estricto.md»)."))
+                  "La pantalla de inicio y la consola de texto siguen con tu contraseña. Si activas el modo en sudo "
+                  "y en las ventanas de administrador, no podrás volver atrás desde la consola: queda el modo de "
+                  "recuperación del arranque (ver «docs/modo-estricto.md»).")
+        if avisos:
+            cuerpo += "\n\n" + "\n\n".join(avisos)
+        dlg = Adw.AlertDialog(heading="¿Exigir también el móvil?", body=cuerpo, body_use_markup=True)
         dlg.add_response("cancel", "Cancelar")
         dlg.add_response("ok", "Exigir el móvil")
         dlg.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -914,7 +1125,43 @@ class Window(Adw.ApplicationWindow):
         dlg.connect("response", answered)
         dlg.present(self)
 
-    def apply_site(self, row, site, mode):
+    def confirm_strict_login(self, row, site):
+        """3.3: «Contraseña y móvil» al iniciar sesión (pantalla de inicio o consola): opcional, con aviso fuerte."""
+        nombre = "la pantalla de inicio y de bloqueo" if site == "gdm" else "la consola de texto"
+        otro = "login" if site == "gdm" else "gdm"
+        otro_nombre = "la consola de texto" if site == "gdm" else "la pantalla de inicio"
+        otro_estricto = self.site_state.get(otro) == "strict"
+        activos = [d for d in self.devices if not d.get("revoked_at")]
+        partes = [
+            f"Con «Contraseña y móvil» en {nombre}, además de la contraseña habrá que aprobar con la huella en el móvil. "
+            "<b>Entrar solo con el móvil, sin contraseña, deja de valer</b> en la pantalla de inicio."
+            if site == "gdm" else
+            f"Con «Contraseña y móvil» en {nombre}, además de la contraseña habrá que aprobar con la huella en el móvil.",
+            "Si pierdes el móvil, no hay red o el servicio falla, <b>no podrás iniciar sesión por aquí</b>.",
+        ]
+        if otro_estricto:
+            partes.append(f"<b>Atención:</b> {otro_nombre} también exige el móvil. Quedaría <b>ninguna entrada local sin móvil</b>: "
+                          "solo el modo de recuperación del arranque (ver «docs/modo-estricto.md»), que no está probado en todos los equipos.")
+        else:
+            partes.append(f"Te quedaría {otro_nombre} con la contraseña sola para recuperar el equipo: no la pongas también en «Contraseña y móvil» "
+                          "si no tienes probado el modo de recuperación.")
+        if not activos:
+            partes.append("<b>No hay ningún móvil vinculado:</b> en cuanto lo actives, no podrás entrar por aquí.")
+        dlg = Adw.AlertDialog(heading=f"¿Exigir el móvil en {nombre}?", body="\n\n".join(partes), body_use_markup=True)
+        dlg.add_response("cancel", "Cancelar")
+        dlg.add_response("ok", "Exigir el móvil")
+        dlg.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.set_close_response("cancel")
+
+        def answered(_d, response):
+            if response == "ok":
+                self.apply_site(row, site, "strict", confirmed=True)
+            else:
+                run([GDM, "status-all"], self.got_gdm)
+        dlg.connect("response", answered)
+        dlg.present(self)
+
+    def apply_site(self, row, site, mode, confirmed=False):
         row.set_sensitive(False)
         title = row.get_title()
         label = dict(MODES).get(mode, mode)
@@ -927,7 +1174,7 @@ class Window(Adw.ApplicationWindow):
                 self.toast(friendly_error(err))
             run([GDM, "status-all"], self.got_gdm)
 
-        run(["pkexec", GDM, mode, site], done)
+        run(["pkexec", GDM, mode, site] + (["--confirmado"] if confirmed else []), done)
 
     def on_switch(self, row, _pspec, site):
         if self.switch_busy:
@@ -960,6 +1207,11 @@ class Window(Adw.ApplicationWindow):
             pass
 
     def got_devices(self, ok, out, err):
+        # Sin parpadeo ni pérdida de foco: la lista solo se rehace si cambió (o cada minuto, por los «hace X»).
+        sig = (out if ok else "error:" + err, int(time.time() // 60))
+        if sig == self._dev_sig:
+            return
+        self._dev_sig = sig
         for r in self.device_rows:
             self.devices_group.remove(r)
         self.device_rows = []
@@ -973,6 +1225,8 @@ class Window(Adw.ApplicationWindow):
             self.stat_phones.set_label("—")
             return
         self.devices = json.loads(out)
+        self.devices_loaded = True
+        self.refresh_status()
         active = [d for d in self.devices if not d.get("revoked_at")]
         self.update_badge(len(active))
         n_on = sum(1 for d in active if d.get("connected"))
@@ -994,6 +1248,13 @@ class Window(Adw.ApplicationWindow):
                                 subtitle=f"{'Conectado ahora' if on else 'Sin conexión'} · añadido {ago(d['created_at'])} · "
                                          f"clave en {where}{verified}" + (f" · app {app}" if app else ""))
             row.add_prefix(circle_icon("phone", "ok" if on else ""))
+            # Aviso (no bloquea): parche de seguridad del móvil muy antiguo, según la atestación al vincular.
+            m = re.search(r"parche de seguridad (\d{4})-(\d{2})", d["attestation"])
+            if m:
+                meses = (time.gmtime().tm_year - int(m.group(1))) * 12 + (time.gmtime().tm_mon - int(m.group(2)))
+                if meses > 12:
+                    row.add_suffix(chip(f"Parche de {m.group(1)}-{m.group(2)}", "warn"))
+                    row.set_subtitle(row.get_subtitle() + f" · el parche de seguridad del móvil tiene {meses} meses (se mira al vincular)")
             row.add_suffix(chip("Puede aprobar" if on else "Desconectado", "ok" if on else ""))
             btn = Gtk.Button(label="Quitar", valign=Gtk.Align.CENTER, css_classes=["destructive-action", "flat"])
             btn.connect("clicked", self.on_revoke, d)
@@ -1002,18 +1263,33 @@ class Window(Adw.ApplicationWindow):
             self.device_rows.append(row)
             # Versión de la app (página «Servicio y actualizaciones»)
             if app:
-                uptodate = not latest or app == latest
-                arow = Adw.ActionRow(title=GLib.markup_escape_text(f"{d['name']} · app {app}"),
-                                     subtitle="" if uptodate else f"Se le ofrecerá la {latest} al conectarse")
-                arow.add_suffix(chip("Al día" if uptodate else "Se actualizará", "ok" if uptodate else "warn"))
+                # El PC dice si la app del móvil está al día, hay una más nueva o ya no puede aprobar.
+                status = d.get("app_status")
+                if status is None:  # PC antiguo: se compara el nombre de la versión
+                    status = "ok" if (not latest or app == latest) else "disponible"
+                label, kind, sub = {
+                    "ok": ("Al día", "ok", ""),
+                    "disponible": ("Se actualizará", "warn", f"Se le ofrecerá la {latest} al conectarse"),
+                    "necesaria": ("Actualización necesaria", "bad",
+                                  f"Esta app ya no puede aprobar; se le ofrecerá la {latest} y debe actualizarla"),
+                }.get(status, ("Al día", "ok", ""))
+                arow = Adw.ActionRow(title=GLib.markup_escape_text(f"{d['name']} · app {app}"), subtitle=sub)
+                arow.add_suffix(chip(label, kind))
                 self.apps_group.add(arow)
                 self.app_rows.append(arow)
         self.apps_group.set_visible(bool(self.app_rows))
 
     def on_revoke(self, _btn, d):
+        body = "Ese móvil dejará de poder aprobar el acceso al instante. Podrás volver a añadirlo cuando quieras."
+        activos = [x for x in self.devices if not x.get("revoked_at")]
+        estrictos = [s for s, m in self.site_state.items() if m == "strict"]
+        if len(activos) <= 1 and estrictos:
+            body = ("Es el <b>único móvil</b> y hay sitios con «Contraseña y móvil». Sin móvil no podrás entrar por "
+                    "ellos, y para vincular uno nuevo desde aquí hace falta administrador, que también pedirá el "
+                    "móvil. Desactiva antes ese modo o ten a mano el modo de recuperación del arranque "
+                    "(ver «docs/modo-estricto.md»).")
         dlg = Adw.AlertDialog(
-            heading=f"¿Quitar «{d['name']}»?",
-            body="Ese móvil dejará de poder aprobar el acceso al instante. Podrás volver a añadirlo cuando quieras.")
+            heading=f"¿Quitar «{d['name']}»?", body=body, body_use_markup=True)
         dlg.add_response("cancel", "Cancelar")
         dlg.add_response("revoke", "Quitar")
         dlg.set_response_appearance("revoke", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -1024,6 +1300,15 @@ class Window(Adw.ApplicationWindow):
                 return
 
             def done(ok, _out, err):
+                if not ok and "administrador" in err:
+                    # «Quitar un móvil exige administrador» está activado: se repite pidiendo la contraseña.
+                    return run(["pkexec", CTL, "revoke", d["id"]], done2)
+                self.toast(f"«{d['name']}» quitado" if ok else friendly_error(err))
+                self.reload()
+
+            def done2(ok, _out, err):
+                if not ok and "126" in err:
+                    return
                 self.toast(f"«{d['name']}» quitado" if ok else friendly_error(err))
                 self.reload()
 
@@ -1046,6 +1331,34 @@ class Window(Adw.ApplicationWindow):
                 self.toast(friendly_error(err))
 
         run(["pkexec", GDM, "update"], done)
+
+    def confirm_new_device(self, d):
+        """S2: tras vincular, el PC pide confirmar que ese móvil es el tuyo (el QR pudo verlo otra persona)."""
+        dlg = Adw.AlertDialog(
+            heading="¿Es tu móvil?",
+            body=(f"Se acaba de vincular «{GLib.markup_escape_text(d['name'])}» a tu usuario. "
+                  "Comprueba que es el móvil que tienes en la mano. Si no lo reconoces, quítalo ahora: "
+                  "podría aprobar accesos a tu PC."),
+            body_use_markup=True)
+        dlg.add_response("remove", "No lo reconozco: quitarlo")
+        dlg.add_response("ok", "Es mi móvil")
+        dlg.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.set_default_response("ok")
+        dlg.set_close_response("ok")
+
+        def answered(_d, response):
+            if response != "remove":
+                return
+
+            def done(ok, _out, err):
+                if not ok and "administrador" in err:
+                    return run(["pkexec", CTL, "revoke", d["id"]],
+                               lambda ok2, _o, e2: (self.toast(f"«{d['name']}» quitado" if ok2 else friendly_error(e2)), self.reload()))
+                self.toast(f"«{d['name']}» quitado" if ok else friendly_error(err))
+                self.reload()
+            run([CTL, "revoke", d["id"]], done)
+        dlg.connect("response", answered)
+        dlg.present(self)
 
     def on_add(self, btn):
         btn.set_sensitive(False)
@@ -1070,6 +1383,13 @@ class Window(Adw.ApplicationWindow):
 
     def activity_row(self, e, names):
         title, ico, kind, _cat = EVENTS[e["event"]]
+        # En «contraseña y móvil» sin respuesta o sin móvil NO se pide la contraseña: se deniega el acceso.
+        if e["event"] in ("request_expired", "request_no_device", "request_rate_limited"):
+            site = {"sudo": "sudo", "sudo-i": "sudo", "polkit-1": "polkit", "sshd": "ssh"}.get(
+                self.request_service.get(e.get("request_id") or "", ""))
+            if site and self.site_state.get(site) == "strict":
+                title = "Sin respuesta del móvil: acceso denegado (contraseña y móvil)" if e["event"] != "request_no_device" \
+                    else "Móvil no conectado: acceso denegado (contraseña y móvil)"
         extra = GLib.markup_escape_text(names.get(e.get("device_id") or "", ""))
         detail = GLib.markup_escape_text(e.get("detail") or "") if e["event"] == "failed_attempts_omitted" else ""
         sub = ago(e["ts"]) + (f" · {extra}" if extra else "") + (f" · {detail}" if detail else "")
@@ -1105,7 +1425,15 @@ class Window(Adw.ApplicationWindow):
             self.recent_rows.append(r)
 
     def got_audit(self, ok, out, _err):
-        self.audit_entries = [e for e in (json.loads(out) if ok else []) if e["event"] in EVENTS]
+        sig = (out if ok else "", int(time.time() // 60), tuple(sorted(self.site_state.items())))
+        if sig == self._audit_sig:
+            return
+        self._audit_sig = sig
+        entries = json.loads(out) if ok else []
+        # El servicio de cada solicitud (solo lo trae su evento «request_created»), para el historial.
+        self.request_service = {e["request_id"]: (e.get("detail") or "").split()[0]
+                                for e in entries if e["event"] == "request_created" and e.get("request_id") and e.get("detail")}
+        self.audit_entries = [e for e in entries if e["event"] in EVENTS]
         self.render_activity()
 
 

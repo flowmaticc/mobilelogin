@@ -35,6 +35,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // La app de depuración se instala AL LADO de la oficial (otro nombre de paquete y otra firma): se puede probar en un
+            // móvil real sin tocar la app instalada ni sus claves. Con un PC de pruebas (mobilelogind --allow-unattested).
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = false
             if (releaseKeystore != null) signingConfig = signingConfigs.getByName("release")
@@ -48,6 +54,8 @@ android {
 }
 
 dependencies {
-    // Única librería externa: lector de QR (Apache-2.0), sin servicios de Google.
+    // Librerías externas: lector de QR (Apache-2.0) y firmas Ed25519; ninguna es un servicio de Google.
     implementation("com.google.zxing:core:3.6.0")
+    // Firmas Ed25519 en Android 10-12 (el sistema solo las trae desde Android 13). CC0, sin dependencias, ~100 KB.
+    implementation("net.i2p.crypto:eddsa:0.3.0")
 }

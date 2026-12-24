@@ -6,3 +6,6 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/usr/sbin/mobilelogin-update
+# Sin Internet (salida 75) se vuelve a probar a los 10 minutos; cualquier otro fallo, no.
+RestartSec=10min
+RestartForceExitStatus=75

@@ -57,6 +57,35 @@ object Store {
         prefs(ctx).edit().putString("pairings", JSONArray(list.map { it.toJson() }).toString()).apply()
     }
 
+    /**
+     * Alias de cada PC, solo en este móvil (el nombre real del equipo no se cambia). Se guarda aparte de
+     * los vínculos para no tocar su formato.
+     */
+    private fun aliases(ctx: Context) = ctx.getSharedPreferences("mobilelogin-alias", Context.MODE_PRIVATE)
+
+    fun alias(ctx: Context, hostId: String): String? = aliases(ctx).getString(hostId, null)?.takeIf { it.isNotBlank() }
+
+    /** Nombre para enseñar: el alias si lo hay, y si no, el nombre real. */
+    fun label(ctx: Context, p: Pairing): String = alias(ctx, p.hostId) ?: p.hostName
+
+    /**
+     * Pone o quita el alias. Devuelve el motivo si no es válido: vacío se interpreta como quitarlo; no puede
+     * ser igual al nombre real de otro PC, ni al alias de otro.
+     */
+    fun setAlias(ctx: Context, hostId: String, wanted: String): String? = synchronized(lock) {
+        val a = wanted.trim()
+        if (a.length > 32) return "El alias puede tener hasta 32 caracteres."
+        if (a.any { it.isISOControl() }) return "El alias no puede llevar caracteres de control."
+        if (a.isNotEmpty()) {
+            val others = all(ctx).filter { it.hostId != hostId }
+            if (others.any { it.hostName.equals(a, true) || alias(ctx, it.hostId)?.equals(a, true) == true }) {
+                return "Ya hay otro PC con ese nombre o alias."
+            }
+        }
+        aliases(ctx).edit().apply { if (a.isEmpty()) remove(hostId) else putString(hostId, a) }.apply()
+        null
+    }
+
     fun wizardDone(ctx: Context): Boolean = prefs(ctx).getBoolean("wizard_done", false)
     fun setWizardDone(ctx: Context) = prefs(ctx).edit().putBoolean("wizard_done", true).apply()
 

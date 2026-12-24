@@ -6,6 +6,12 @@
 # Necesita: gcc libpam0g-dev python3 y compilados mobilelogind, mobilelogin-ctl y phone-sim en $B.
 set -u
 [[ $EUID -eq 0 ]] || { echo "ejecútalo como root, en una VM"; exit 2; }
+# Este guion crea usuarios, toca /etc/pam.d y para o sustituye servicios: solo en una máquina virtual o contenedor desechable.
+if ! systemd-detect-virt -q 2>/dev/null && [[ "${ML_ES_UNA_VM:-}" != 1 ]]; then
+  echo "Este guion modifica el sistema (usuarios, PAM, servicios): ejecútalo SOLO en una VM o contenedor desechable." >&2
+  echo "Si lo es y no se detecta como tal, repite con ML_ES_UNA_VM=1." >&2
+  exit 2
+fi
 cd "$(dirname "$0")/.."
 B="${B:-$PWD/target/debug}"
 for x in mobilelogind mobilelogin-ctl phone-sim; do [[ -x "$B/$x" ]] || { echo "falta $B/$x (cargo build)"; exit 2; }; done

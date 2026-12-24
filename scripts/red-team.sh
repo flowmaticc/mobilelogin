@@ -12,6 +12,12 @@
 # No usa contraseñas reales ni toca la configuración PAM del sistema.
 # Documentación de cada prueba: docs/red-team.md.
 set -uo pipefail
+# Este guion crea usuarios, toca /etc/pam.d y para o sustituye servicios: solo en una máquina virtual o contenedor desechable.
+if ! systemd-detect-virt -q 2>/dev/null && [[ "${ML_ES_UNA_VM:-}" != 1 ]]; then
+  echo "Este guion modifica el sistema (usuarios, PAM, servicios): ejecútalo SOLO en una VM o contenedor desechable." >&2
+  echo "Si lo es y no se detecta como tal, repite con ML_ES_UNA_VM=1." >&2
+  exit 2
+fi
 cd "$(dirname "$0")/.."
 B="${B:-$PWD/target/debug}"
 SOCK=/run/mobilelogin/ctl.sock
