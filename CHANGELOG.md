@@ -23,6 +23,10 @@ nueva, se añade su sección **antes** de firmarla y publicarla.
 - La app de escritorio avisa cuando el programa se ha actualizado, con un botón «Reiniciar».
 - App de escritorio: botón «Probar ahora», «Comprobación de seguridad» (qué deja pasar sin el móvil), resumen que mira también móviles y modo estricto, listas sin parpadeo.
 - En «contraseña y móvil», el PC espera hasta 12 segundos a que reconecte un móvil vinculado.
+- **Móvil: actualización desde GitHub** (Ajustes › «Buscar actualización en GitHub»): comprueba la firma Ed25519 del proyecto y la suma antes de entregar la APK a Android.
+- **Móvil rediseñado en secciones:** Resumen, Mis PC, Actividad y Ajustes.
+- **Contraseña y móvil también al iniciar sesión (opcional):** en la pantalla de inicio y bloqueo y en la consola de texto, con confirmación y avisos de recuperación; nunca se activa solo.
+- Avisos en el PC: parche de seguridad del móvil muy antiguo y atestación revocada por Google después de vincular; estado de la app de cada móvil (al día, disponible, necesaria).
 - Compatibilidad entre versiones: el PC ignora los mensajes que no conoce y admite el protocolo anterior; un paquete puede exigir una versión mínima de la app.
 
 ## v0.3.3

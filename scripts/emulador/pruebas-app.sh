@@ -20,6 +20,7 @@ vuelta_inicio() { $E shell input keyevent KEYCODE_HOME; sleep 1; }
 espera_pantalla() { "$UI" wait "$1" "${2:-15}" >/dev/null; }
 
 abrir_app() { $E shell am start -n org.mobilelogin.app/.MainActivity >/dev/null 2>&1; sleep 2; }
+ir() { "$UI" tap "$1" >/dev/null; sleep 1; }   # cambia de sección con la barra inferior (Resumen, Mis PC, Actividad, Ajustes)
 
 echo "== T2 · A3: interrumpir la huella NO rechaza, y «Usar la huella» la vuelve a pedir"
 abrir_app; req $S/run/t2.out; "$UI" wait "Fingerprint sensor" 15 >/dev/null || fallo "no apareció la huella"
@@ -61,11 +62,11 @@ grep -q 'Approved' $S/run/t12.out && bien "se aprueba después de girar" || fall
 $E shell wm user-rotation free >/dev/null 2>&1; $E shell wm user-rotation lock 0 >/dev/null 2>&1
 
 echo "== T14 · A4: el registro dice «enviada» y luego «aceptó»"
-abrir_app; "$UI" texts | grep -q 'Aprobación enviada' && bien "el registro anota «Aprobación enviada…»" || fallo "no aparece «Aprobación enviada»"
+abrir_app; ir "Actividad"; "$UI" texts | grep -q 'Aprobación enviada' && bien "el registro anota «Aprobación enviada…»" || fallo "no aparece «Aprobación enviada»"
 "$UI" texts | grep -q 'aceptó la respuesta' && bien "y «aceptó la respuesta» cuando responde el PC" || fallo "no aparece «aceptó la respuesta»"
 
 echo "== T6 · alias de un PC (pulsación larga)"
-abrir_app; xy=$("$UI" texts >/dev/null; python3 - <<'PY'
+abrir_app; ir "Mis PC"; xy=$("$UI" texts >/dev/null; python3 - <<'PY'
 import sys; sys.argv=['x','tap']
 import os
 exec(open(os.environ['UI']).read().split('cmd = sys.argv[1]')[0])

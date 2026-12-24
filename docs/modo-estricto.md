@@ -23,12 +23,34 @@ Funciona así: primero se comprueba la contraseña y, si es correcta, el móvil 
 Si el móvil rechaza, no responde, no está conectado o el servicio no funciona, **no se entra
 por ese sitio**.
 
+## Iniciar sesión con «contraseña y móvil» (opcional)
+
+Por defecto, la **pantalla de inicio y de bloqueo** y la **consola de texto** (Ctrl+Alt+F3) **no**
+exigen el móvil: son el camino para recuperar el equipo si lo pierdes. Si quieres que también lo
+exijan, **puedes elegirlo tú**, cada una por separado:
+
+```bash
+sudo mobilelogin-gdm strict gdm --confirmado     # pantalla de inicio y de bloqueo
+sudo mobilelogin-gdm strict login --confirmado   # consola de texto
+sudo mobilelogin-gdm off gdm                     # volver atrás (o «on gdm» para «móvil o contraseña»)
+```
+
+(La app de escritorio lo ofrece en «Dónde usar el móvil», con una explicación y una confirmación.)
+
+- «`strict all`» y «`on all`» **nunca** tocan estos dos sitios: solo se activan pidiéndolos por su nombre.
+- En la pantalla de inicio, «contraseña y móvil» **quita** la entrada solo con el móvil
+  (`gdm-ovirtcred`): hace falta la contraseña **y** la huella.
+- Si activas los dos (pantalla de inicio y consola), **no queda ninguna entrada local sin móvil**: si lo
+  pierdes, solo sirve el modo de recuperación del arranque (más abajo). Lo más prudente es dejar uno
+  de los dos con la contraseña sola, o tener probada la recuperación antes.
+- Con un sitio sin móvil (por ejemplo, la consola) puedes entrar y ejecutar `sudo mobilelogin-gdm off gdm`
+  **si sudo no está también en modo estricto**; si lo está, hace falta la recuperación del arranque.
+
 ## Lo que no se protege, a propósito
 
-La **pantalla de inicio de sesión** y la **consola de texto** (Ctrl+Alt+F3) nunca exigen el
-móvil. Son el camino para recuperar el equipo si pierdes el móvil. Con la contraseña sigues
-entrando en tu sesión, aunque sin poder usar sudo ni las ventanas de administrador si están en
-modo estricto.
+Mientras no elijas lo contrario, la **pantalla de inicio de sesión** y la **consola de texto** no exigen
+el móvil. Con la contraseña sigues entrando en tu sesión, aunque sin poder usar sudo ni las ventanas
+de administrador si están en modo estricto.
 
 ## Si pierdes el móvil o deja de funcionar
 

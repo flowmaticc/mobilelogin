@@ -4,6 +4,7 @@
 #   mobilelogin-gdm status                     → «on» u «off» para la pantalla de inicio
 #   mobilelogin-gdm status-all                 → «sitio off|on|strict» por sitio (sin root)
 #   mobilelogin-gdm on|off|strict [SITIO|all]  → root (la interfaz usa pkexec); por defecto «gdm»
+#   mobilelogin-gdm strict gdm|login --confirmado  → «contraseña y móvil» al iniciar sesión (opcional, ver abajo)
 #   mobilelogin-gdm diag                       → root: diagnóstico de solo lectura («Root protegido»)
 #   mobilelogin-gdm restart | update           → root
 # Sitios:
@@ -11,13 +12,16 @@
 #   sudo    sudo en la terminal
 #   polkit  ventanas «Se requiere autenticación» (instalar programas, ajustes…)
 #   ssh     inicio de sesión por SSH (servidores)
+#   login   consola de texto (Ctrl+Alt+F3, inicio de sesión en la terminal)
 # Modos:
 #   on      móvil O contraseña: se espera unos segundos la aprobación; si no llega, se
 #           rechaza o no hay móvil, se pide la contraseña (que funciona siempre).
 #   strict  contraseña Y móvil (solo sudo, polkit y ssh): después de la contraseña hace falta
 #           aprobar en el móvil; sin móvil, sin red o sin servicio NO se entra por ese sitio.
-#           Nunca se aplica al inicio de sesión ni a la consola de texto, que quedan para
-#           recuperar el equipo. Ver docs/modo-estricto.md.
+#           «strict all» NO incluye gdm ni login: el inicio de sesión (pantalla de inicio, bloqueo y consola)
+#           solo exige el móvil si el usuario lo pide expresamente con «strict gdm --confirmado» o
+#           «strict login --confirmado». Entonces, sin el móvil no se entra por ese sitio: la recuperación
+#           es el otro sitio local sin móvil o el modo de recuperación del arranque. Ver docs/modo-estricto.md.
 # Funciona con las pilas PAM de Debian/Ubuntu (@include common-auth), Fedora/RHEL
 # (include/substack system-auth o password-auth), Arch (system-auth, system-remote-login)
 # y openSUSE (include common-auth). Solo se inserta o quita UNA línea por fichero y, antes
@@ -181,10 +185,25 @@ gdm_on() {
   ovirt_write
   set_file gdm-password "$GDM_LINE" before
 }
+# «Contraseña y móvil» al iniciar sesión y en el bloqueo de pantalla (opcional). El móvil SOLO no basta: se quita el
+# servicio gdm-ovirtcred (entrar con solo aprobar) y la línea del móvil va obligatoria DESPUÉS de la contraseña.
+gdm_strict() {
+  if [ -f "$OVIRT" ] && ! has "$OVIRT"; then
+    echo "$OVIRT existe y no es de MobileLogin; no se modifica" >&2; return 1
+  fi
+  present gdm-password || { echo "No existe gdm-password (¿GNOME/GDM instalado?)" >&2; return 1; }
+  set_file gdm-password "$STRICT_LINE" after || return 1
+  if has "$OVIRT"; then rm -f "$OVIRT"; fi
+}
 gdm_off() {
   if has "$OVIRT"; then rm -f "$OVIRT"; fi
   unset_file gdm-password
 }
+
+# Consola de texto (login en las terminales Ctrl+Alt+F1…F6).
+login_on() { set_file login "$WAIT_LINE" before; }
+login_strict() { set_file login "$STRICT_LINE" after; }
+login_off() { unset_file login; }
 
 # ¿NOMBRE solo delega la autenticación en sudo? (Fedora: sudo-i → «auth include sudo»).
 # Entonces hereda lo que se ponga en sudo y no se toca.
@@ -227,6 +246,10 @@ strict_warnings() {
     if ! mobilelogin-ctl devices 2>/dev/null | grep -q '  activo  '; then
       echo "Aviso: no hay ningún móvil vinculado y activo: ahora mismo no podrás usar sudo, SSH ni las ventanas de administrador que exigen el móvil. Vincula uno o desactiva el modo (mobilelogin-gdm off all)." >&2
     fi
+  fi
+  # 3.3: con «contraseña y móvil» en la pantalla de inicio Y en la consola, solo queda el modo de recuperación del arranque.
+  if [ "$(mode_of gdm-password)" = strict ] && { ! present login || [ "$(mode_of login)" = strict ]; }; then
+    echo "Aviso: la pantalla de inicio exige el móvil y la consola de texto también (o no existe): si pierdes el móvil, la única forma de entrar es el modo de recuperación del arranque (docs/modo-estricto.md)." >&2
   fi
   # R2: si solo uno de sudo y polkit exige el móvil, el otro permite quitarlo con solo la contraseña.
   sm="$(mode_of sudo)"; pm="$(mode_of polkit-1)"
@@ -319,6 +342,7 @@ site_status() {
     sudo) mode_of sudo ;;
     polkit) mode_of polkit-1 ;;
     ssh) mode_of sshd ;;
+    login) mode_of login ;;
   esac
 }
 
@@ -328,13 +352,15 @@ available() {
   if present sudo; then echo sudo; fi
   if present polkit-1; then echo polkit; fi
   if present sshd; then echo ssh; fi
+  if present login; then echo login; fi
 }
 
 sites() {
   case "${1:-gdm}" in
-    gdm|sudo|polkit|ssh) echo "$1" ;;
-    all) available | tr '\n' ' ' ;;
-    *) echo "Sitio desconocido: $1 (gdm, sudo, polkit, ssh o all)" >&2; exit 2 ;;
+    gdm|sudo|polkit|ssh|login) echo "$1" ;;
+    # «all» no incluye la consola de texto (login): solo se toca si se pide por su nombre.
+    all) available | grep -vx login | tr '\n' ' ' ;;
+    *) echo "Sitio desconocido: $1 (gdm, sudo, polkit, ssh, login o all)" >&2; exit 2 ;;
   esac
 }
 
@@ -354,10 +380,15 @@ case "${1:-}" in
     # Un sitio que no se pueda cambiar no impide cambiar los demás; al final, error si hubo alguno.
     err=0
     for s in $SITES; do
-      if [ "$1" = strict ] && [ "$s" = gdm ]; then
-        echo "gdm no admite «contraseña y móvil»: la pantalla de inicio queda para recuperar el equipo" >&2
-        # Pedido expresamente → error; dentro de «all» es lo esperado y no lo es.
-        [ "${2:-gdm}" = gdm ] && err=1
+      if [ "$1" = strict ] && { [ "$s" = gdm ] || [ "$s" = login ]; }; then
+        # Iniciar sesión con «contraseña y móvil» puede dejar el equipo sin entrada: solo si se pide expresamente
+        # y con --confirmado (la interfaz lo pasa después de explicarlo). «all» nunca lo incluye.
+        if [ "${2:-gdm}" = all ]; then continue; fi
+        if [ "${3:-}" != --confirmado ]; then
+          echo "«contraseña y móvil» en $s puede dejar sin entrada local si pierdes el móvil. Para activarlo: mobilelogin-gdm strict $s --confirmado (lee docs/modo-estricto.md)" >&2
+          err=1; continue
+        fi
+        "${s}_strict" || { echo "$s: no se pudo cambiar" >&2; err=1; }
         continue
       fi
       "${s}_$1" || { echo "$s: no se pudo cambiar" >&2; err=1; }

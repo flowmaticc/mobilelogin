@@ -3,6 +3,8 @@
 # Antes de desinstalar (no en una actualización): todo vuelve a como estaba.
 # GDM, sudo, polkit y ssh vuelven exactamente a sus ficheros originales.
 /usr/sbin/mobilelogin-gdm off all >/dev/null 2>&1 || true
+# «all» no incluye la consola de texto: se quita aparte.
+/usr/sbin/mobilelogin-gdm off login >/dev/null 2>&1 || true
 # Red de seguridad: si algo impidió quitar la línea de MobileLogin de algún fichero PAM (forma
 # inesperada, error de escritura), el módulo que se va a borrar quedaría nombrado en una pila
 # «required» y sudo, polkit o ssh dejarían de funcionar. Se quitan las líneas que queden.

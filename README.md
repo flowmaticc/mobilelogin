@@ -69,7 +69,7 @@ La app de escritorio también muestra este QR en «App para Android → Mostrar 
 | **Ventanas de administrador** | Instalar programas, cambiar ajustes del sistema…: igual que `sudo`. |
 | **Acceso remoto (SSH)** | Entradas por SSH con contraseña (servidores). Con clave pública, SSH no pasa por esta comprobación. |
 
-En `sudo`, las ventanas de administrador y SSH puedes elegir **«Contraseña y móvil»**: además de la contraseña hará falta aprobar en el móvil ([docs/modo-estricto.md](docs/modo-estricto.md)). La pantalla de inicio nunca lo exige: queda para recuperar el equipo.
+En `sudo`, las ventanas de administrador y SSH puedes elegir **«Contraseña y móvil»**: además de la contraseña hará falta aprobar en el móvil ([docs/modo-estricto.md](docs/modo-estricto.md)). Por defecto, la pantalla de inicio y la consola de texto no lo exigen (quedan para recuperar el equipo), pero **puedes elegir** exigirlo también ahí, con una confirmación (`sudo mobilelogin-gdm strict gdm --confirmado`; léelo antes en [docs/modo-estricto.md](docs/modo-estricto.md)).
 
 Opcional: en **«Redes de confianza»** puedes hacer que el PC solo atienda al móvil en tu red de casa, y no en otras redes como la de una cafetería.
 

@@ -99,4 +99,29 @@ printf '#!/bin/sh\necho "abc  Pixel  usuario jose  activo  emparejado hoy  atest
 reset; aviso=$(PATH="$d/ctl:$PATH" sh $G strict all 2>&1 >/dev/null | grep -c 'ningún móvil')
 chk "U2 sin aviso con un móvil activo" 0 "$aviso"
 
+# 3.3: «contraseña y móvil» al iniciar sesión (gdm) y en la consola (login): solo si se pide con --confirmado
+reset; sh $G strict gdm >/dev/null 2>&1; rc=$?
+chk "3.3 strict gdm sin --confirmado: error y no cambia nada" si "$([[ $rc -ne 0 && $(iguales) == si ]] && echo si || echo no)"
+reset; sh $G on gdm >/dev/null 2>&1
+chk "3.3 con gdm «on» existe gdm-ovirtcred (entrar solo con el móvil)" si "$([[ -f /etc/pam.d/gdm-ovirtcred ]] && echo si || echo no)"
+sh $G strict gdm --confirmado >/dev/null 2>&1; rc=$?
+chk "3.3 strict gdm --confirmado funciona" 0 "$rc"
+chk "3.3 gdm queda en strict" strict "$(sh $G status-all | awk '$1=="gdm"{print $2}')"
+chk "3.3 y se quita gdm-ovirtcred (el móvil solo ya no basta)" no "$([[ -f /etc/pam.d/gdm-ovirtcred ]] && echo si || echo no)"
+chk "3.3 la línea obligatoria va en gdm-password" 1 "$(grep -c 'mode=wait require' /etc/pam.d/gdm-password)"
+sh $G off gdm >/dev/null 2>&1
+chk "3.3 off gdm lo deja todo idéntico" si "$(iguales)"
+sh $G strict all >/dev/null 2>&1
+chk "3.3 «strict all» no toca gdm" off "$(sh $G status-all | awk '$1=="gdm"{print $2}')"
+if [[ -f /etc/pam.d/login ]]; then
+  reset; sh $G on all >/dev/null 2>&1
+  chk "3.3 «on all» no toca la consola (login)" off "$(sh $G status-all | awk '$1=="login"{print $2}')"
+  sh $G strict login >/dev/null 2>&1; rc=$?
+  chk "3.3 strict login sin --confirmado: error" si "$([[ $rc -ne 0 ]] && echo si || echo no)"
+  sh $G strict login --confirmado >/dev/null 2>&1
+  chk "3.3 strict login --confirmado" strict "$(sh $G status-all | awk '$1=="login"{print $2}')"
+  sh $G off login >/dev/null 2>&1; sh $G off all >/dev/null 2>&1
+  chk "3.3 off login y off all lo dejan todo idéntico" si "$(iguales)"
+fi
+
 [[ $fallos -eq 0 ]] && echo "TODO CORRECTO" || { echo "HAY FALLOS"; exit 1; }

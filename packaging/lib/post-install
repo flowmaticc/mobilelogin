@@ -21,6 +21,9 @@ systemctl restart mobilelogin-mdns mobilelogin-credentials >/dev/null 2>&1 || tr
 /usr/sbin/mobilelogin-firewall on || true
 # En una actualización se renuevan los sitios donde estaba activo el móvil.
 /usr/sbin/mobilelogin-gdm status-all 2>/dev/null | while read -r site state; do
-  if [ "$state" = on ] || [ "$state" = strict ]; then /usr/sbin/mobilelogin-gdm "$state" "$site" >/dev/null 2>&1 || true; fi
+  # «Contraseña y móvil» en la pantalla de inicio o la consola ya lo confirmó el usuario al activarlo.
+  extra=""
+  if [ "$state" = strict ] && { [ "$site" = gdm ] || [ "$site" = login ]; }; then extra=--confirmado; fi
+  if [ "$state" = on ] || [ "$state" = strict ]; then /usr/sbin/mobilelogin-gdm "$state" "$site" $extra >/dev/null 2>&1 || true; fi
 done
 exit 0

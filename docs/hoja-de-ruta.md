@@ -58,7 +58,7 @@ Dónde cae cada punto abierto de aquí:
 | 3.2 | ✅ Implementada en `gui/mobilelogin-settings` (menú lateral, 7 páginas, tema Ubuntu, logo arriba a la izquierda). Falta probarla instalada, con el servicio y pkexec reales, y el interruptor de acciones desde el móvil (pide servicio). Rediseño de la app de escritorio: maqueta HTML con todos los menús → revisión → implementación (`gui/mobilelogin-settings`) | idea 4 |
 | 3.1c | ✅ Acciones desde el móvil y dos móviles a la vez probados en el Pixel y el A7 con la 0.3.2 | pruebas con móviles |
 | 3.1b | ✅ App Android sin depender del reloj absoluto del PC, plazos monótonos en el demonio y aviso en el escritorio; falta probar la APK nueva en el móvil (ver `pruebas-deteccion-movil.md`) | pruebas con el Pixel |
-| 3.3 | ⬜ **Decisión tuya:** ¿«contraseña y móvil» también en el inicio de sesión y la consola? (hoy se excluye para poder recuperar el equipo). Ver el bloque 11 de propuestas.md | idea 1 |
+| 3.3 | ✅ Decidido el 2026-12-24: «contraseña y móvil» también en el inicio de sesión y la consola, **opcional** y a elección del usuario (hecho; ver `modo-estricto.md`). Falta probarlo con un GDM real y un móvil | idea 1 |
 
 ## 4. Análisis línea a línea del resto del proyecto
 

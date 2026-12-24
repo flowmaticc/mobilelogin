@@ -48,6 +48,8 @@ android {
 }
 
 dependencies {
-    // Única librería externa: lector de QR (Apache-2.0), sin servicios de Google.
+    // Librerías externas: lector de QR (Apache-2.0) y firmas Ed25519; ninguna es un servicio de Google.
     implementation("com.google.zxing:core:3.6.0")
+    // Firmas Ed25519 en Android 10-12 (el sistema solo las trae desde Android 13). CC0, sin dependencias, ~100 KB.
+    implementation("net.i2p.crypto:eddsa:0.3.0")
 }

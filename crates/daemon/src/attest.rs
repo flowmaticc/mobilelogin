@@ -52,6 +52,8 @@ impl Level {
 #[derive(Debug)]
 pub struct Report {
     pub level: Level,
+    /// Parche de seguridad del sistema que atestigua la clave (AAAAMM), si lo trae.
+    pub patch_level: Option<u64>,
 }
 
 // ---------------------------------------------------------------- DER mínimo
@@ -205,6 +207,7 @@ const TAG_ORIGIN: u32 = 702;
 const ORIGIN_GENERATED: u64 = 0; // la clave nació dentro del hardware (no importada)
 const AUTH_PASSWORD: u64 = 1; // HardwareAuthenticatorType: PIN, patrón o contraseña
 const TAG_ROOT_OF_TRUST: u32 = 704;
+const TAG_OS_PATCH_LEVEL: u32 = 706;
 const TAG_APPLICATION_ID: u32 = 709;
 
 /// Verifica la cadena de atestación de una clave.
@@ -255,8 +258,8 @@ pub fn verify(
         .iter()
         .find(|e| e.oid.to_id_string() == KEY_DESCRIPTION_OID)
         .ok_or_else(|| anyhow!("el certificado no contiene la descripción de atestación"))?;
-    let level = check_key_description(ext.value, challenge, biometric, signers)?;
-    Ok(Report { level })
+    let (level, patch_level) = check_key_description(ext.value, challenge, biometric, signers)?;
+    Ok(Report { level, patch_level })
 }
 
 /// Extensiones que se entienden si vienen marcadas como críticas. Una crítica desconocida
@@ -306,7 +309,12 @@ fn check_path(certs: &[X509Certificate<'_>]) -> Result<()> {
 /// Pasos 3–7: analiza la extensión KeyDescription (datos que envía el móvil) y comprueba
 /// el reto, el nivel de seguridad, el uso de la clave, la biometría, el arranque y la app.
 /// Es la parte que más datos externos interpreta: DER estricto y sin campos ambiguos.
-fn check_key_description(ext_value: &[u8], challenge: &[u8], biometric: bool, signers: &[Vec<u8>]) -> Result<Level> {
+fn check_key_description(
+    ext_value: &[u8],
+    challenge: &[u8],
+    biometric: bool,
+    signers: &[Vec<u8>],
+) -> Result<(Level, Option<u64>)> {
     let desc = tlv_exact(ext_value)?;
     ensure!(desc.class == 0 && desc.tag == DER_SEQUENCE, "descripción de atestación mal formada");
     let f = children(desc.value)?;
@@ -359,7 +367,9 @@ fn check_key_description(ext_value: &[u8], challenge: &[u8], biometric: bool, si
         .ok_or_else(|| anyhow!("la atestación no indica a qué app pertenece la clave"))?;
     ensure!(app_id.class == 0 && app_id.tag == DER_OCTET_STRING, "identidad de la app mal formada");
     check_app_id(app_id.value, APP_PACKAGE.as_bytes(), signers)?;
-    Ok(level)
+    // Parche de seguridad (AAAAMM): solo informativo (aviso en el PC si es muy antiguo); un valor raro se ignora.
+    let patch = hw.int(TAG_OS_PATCH_LEVEL).ok().flatten().filter(|p| (200_000..=999_912).contains(p) && (1..=12).contains(&(p % 100)));
+    Ok((level, patch))
 }
 
 /// Números de serie de los certificados de una cadena, en hexadecimal en minúsculas y sin
@@ -462,8 +472,9 @@ fn check_app_id(der: &[u8], package: &[u8], signers: &[Vec<u8>]) -> Result<()> {
 
 /// Resumen legible para guardar con el dispositivo.
 pub fn summary(auth: &Report, conn: &Report) -> String {
+    let patch = auth.patch_level.map(|p| format!("; parche de seguridad {}-{:02}", p / 100, p % 100)).unwrap_or_default();
     format!(
-        "verificada por Google: autorización en {}, conexión en {}, arranque verificado",
+        "verificada por Google: autorización en {}, conexión en {}, arranque verificado{patch}",
         auth.level.name(),
         conn.level.name()
     )
@@ -776,7 +787,14 @@ mod tests {
     }
 
     fn check(d: &[u8]) -> Result<Level> {
-        check_key_description(d, b"reto", true, &[SIGNER.to_vec()])
+        check_key_description(d, b"reto", true, &[SIGNER.to_vec()]).map(|(l, _)| l)
+    }
+
+    #[test]
+    fn el_resumen_lleva_el_parche_de_seguridad() {
+        let r = |p| Report { level: Level::Tee, patch_level: p };
+        assert!(summary(&r(Some(202610)), &r(None)).ends_with("; parche de seguridad 2026-10"));
+        assert!(!summary(&r(None), &r(None)).contains("parche"));
     }
 
     #[test]

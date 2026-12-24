@@ -226,6 +226,7 @@ fn pair_device(
     verify(auth_pub, &msg, auth_proof).context("prueba de la clave de autorización no válida")?;
 
     // Atestación de hardware: obligatoria salvo en modo de pruebas sin cadenas.
+    let mut serials_csv = String::new();
     let att = if auth_chain.is_none() && conn_chain.is_none() && st.allow_unattested {
         format!("SIN VERIFICAR (modo pruebas): {}", attestation.unwrap_or("none"))
     } else {
@@ -237,6 +238,7 @@ fn pair_device(
             Ok(summary) => {
                 let mut serials = attest::chain_serials(auth_chain.map(|v| v.as_slice()).unwrap_or(&[]))?;
                 serials.extend(attest::chain_serials(conn_chain.map(|v| v.as_slice()).unwrap_or(&[]))?);
+                serials_csv = serials.join(",");
                 format!("{summary}{}", check_revocation(st, &serials)?)
             }
             // SOLO PRUEBAS (--allow-unattested): el emulador de Android da una cadena de atestación por
@@ -252,7 +254,7 @@ fn pair_device(
     let user = db::take_pairing(&db, &sha256_hex(secret))?
         .ok_or_else(|| anyhow!("código de emparejamiento no válido, ya usado o caducado"))?;
     let id = random_hex(8);
-    db::insert_device(&db, &id, name, &user, auth_pub, conn_pub, &att)?;
+    db::insert_device(&db, &id, name, &user, auth_pub, conn_pub, &att, &serials_csv)?;
     db::audit(&db, "device_paired", Some(&user), Some(&id), None, &format!("{name}; atestación: {att}"))?;
     Ok((id, user))
 }
@@ -472,6 +474,25 @@ fn app_status(apk: Option<&ApkInfo>, code: Option<i64>) -> Option<String> {
         }
         .to_string(),
     )
+}
+
+/// Vuelve a mirar la lista de revocación de Google para los móviles ya vinculados. Si la atestación de alguno aparece
+/// revocada, lo anota una sola vez en el registro (`attestation_revoked`). Sin Internet no hace nada.
+fn recheck_revocations(st: &State) {
+    let todo = {
+        let db = st.db.lock_ok();
+        db::devices_to_recheck(&db).unwrap_or_default()
+    };
+    for (id, user, serials) in todo {
+        if let Err(e) = check_revocation(st, &serials) {
+            let msg = format!("{e:#}");
+            if msg.contains("revocado") {
+                let db = st.db.lock_ok();
+                let _ = db::audit(&db, "attestation_revoked", Some(&user), Some(&id), None, &msg);
+                let _ = db::mark_revoked_noted(&db, &id);
+            }
+        }
+    }
 }
 
 /// Guarda el origen de una solicitud (solo para mostrarlo) y olvida los de más de 10 minutos.
@@ -1618,6 +1639,18 @@ async fn main() -> Result<()> {
                 }
             }
             tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+        }
+    });
+
+    // Revocación posterior: Google puede revocar la atestación de un móvil ya vinculado. Se vuelve a mirar cada 24 h
+    // (la primera a los 10 minutos de arrancar) y, si lo está, se anota en el registro (aviso en el PC; no se quita el móvil solo).
+    let st_rev = st.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        loop {
+            let st2 = st_rev.clone();
+            let _ = tokio::task::spawn_blocking(move || recheck_revocations(&st2)).await;
+            tokio::time::sleep(Duration::from_secs(24 * 3600)).await;
         }
     });
 

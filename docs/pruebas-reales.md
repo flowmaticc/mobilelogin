@@ -18,6 +18,8 @@ Antes de activar «contraseña y móvil» en un PC real, dejar una terminal de r
 - ☐ Pantalla de inicio y de bloqueo de GNOME con un móvil real (aprobar con la huella, rechazar, contraseña sin tocar el móvil).
 - ☐ Con el móvil bloqueado y la pantalla apagada, la solicitud enciende la pantalla (full-screen intent) y pide la huella.
 
+- ☐ **3.3:** `sudo mobilelogin-gdm strict gdm --confirmado` con un móvil real: la pantalla de inicio y el bloqueo piden la contraseña **y** la huella; sin móvil no se entra; entrar solo con el móvil ya no vale; `off gdm` lo deja como estaba. Igual con `strict login` en una consola (Ctrl+Alt+F3). Con una terminal de root abierta.
+
 ## 2. sudo, polkit y SSH (en un PC con escritorio, con móvil real)
 
 - ✅ VM con móvil simulado: toda la matriz de `scripts/prueba-pam.sh` (aprobar, rechazar, sin móvil, sin respuesta, otro usuario).
@@ -29,6 +31,7 @@ Antes de activar «contraseña y móvil» en un PC real, dejar una terminal de r
 
 ## 3. Vinculación
 
+- ✅ emulador: **actualizar desde GitHub** (v0.3.3 real): firma Ed25519 buena → llega al instalador de Android; clave cambiada → «firma no válida».
 - ✅ emulador: vincular, y el **otro móvil recibe el aviso** «Se ha vinculado un móvil nuevo».
 - ✅ emulador: **alias** de un PC (pulsación larga; el nombre real queda debajo).
 - ✅ emulador: **A8** revocar el móvil en el PC → la app dice «Este PC ya no acepta este móvil».

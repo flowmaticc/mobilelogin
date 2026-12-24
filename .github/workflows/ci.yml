@@ -37,6 +37,8 @@ jobs:
         run: packaging/build-rpm.sh
       - name: Firma de las actualizaciones (claves de prueba)
         run: scripts/prueba-firma.sh
+      - name: La app del móvil comprueba las versiones con la misma clave que el PC
+        run: scripts/comprobar-clave-app.sh
       - name: El actualizador vuelve atrás si la versión nueva no arranca (órdenes de pega)
         run: sudo scripts/prueba-actualizador.sh
       - name: El actualizador acepta el paquete construido

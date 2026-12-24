@@ -13,6 +13,7 @@ contraseña; añadir un móvil o activar el inicio de sesión sí (pkexec / polk
 import json
 import os
 import pwd
+import re
 import subprocess
 import sys
 import time
@@ -209,6 +210,7 @@ EVENTS = {
     "action_rejected": ("Acción del móvil rechazada por seguridad", "warn", "bad", "seg"),
     "token_issued": ("Token de entrada emitido", "lock", "", "acc"),
     "request_reported": ("Rechazado como «No he sido yo»", "warn", "bad", "seg"),
+    "attestation_revoked": ("Google ha revocado la atestación de un móvil: considera quitarlo", "warn", "bad", "seg"),
     "request_rate_limited": ("Demasiadas solicitudes seguidas: se pidió la contraseña", "warn", "warn", "seg"),
 }
 
@@ -258,17 +260,19 @@ def changed_files(out):
     return changed
 
 
-# Sitios donde interviene el móvil (ver mobilelogin-gdm). El último campo dice si admite
-# «contraseña y móvil» (la pantalla de inicio no: queda para recuperar el equipo).
+# Sitios donde interviene el móvil (ver mobilelogin-gdm). El último campo dice si es un desplegable de tres modos
+# (todos lo son; «contraseña y móvil» en la pantalla de inicio y la consola es opcional y pide confirmación).
 SITES = [
     ("gdm", "Pantalla de inicio y de bloqueo",
-     "Al entrar o desbloquear: escribe la contraseña o aprueba en el móvil", False),
+     "Al entrar o desbloquear: la contraseña, el móvil, o las dos cosas", True),
     ("sudo", "Comandos de administrador (sudo)",
      "En la terminal", True),
     ("polkit", "Ventanas de administrador",
      "Instalar programas, cambiar ajustes del sistema…", True),
     ("ssh", "Acceso remoto (SSH)",
      "Entradas por SSH con contraseña (servidores)", True),
+    ("login", "Consola de texto (login)",
+     "Las terminales a pantalla completa (Ctrl+Alt+F3)", True),
 ]
 # Opciones de los sitios con tres modos, en el orden del desplegable.
 MODES = [("off", "Solo contraseña"), ("on", "Móvil o contraseña"), ("strict", "Contraseña y móvil")]
@@ -642,11 +646,11 @@ class Window(Adw.ApplicationWindow):
         note = Gtk.Box(spacing=10, css_classes=["ml-note"])
         note.append(icon("shield", AMBER, 18))
         note.append(Gtk.Label(wrap=True, xalign=0, hexpand=True, use_markup=True, label=(
-            "<b>La pantalla de inicio y la consola de texto nunca exigen el móvil.</b> Si pierdes el móvil "
-            "mientras usas «Contraseña y móvil» solo en SSH, entra y cámbialo desde aquí. Pero con «Contraseña y "
-            "móvil» en <b>sudo</b> y en las <b>ventanas de administrador</b> no podrás cambiarlo ni desde la "
-            "consola, porque ambos piden el móvil: en ese caso hay que arrancar en el modo de recuperación "
-            "(ver «docs/modo-estricto.md»).")))
+            "<b>Si pierdes el móvil, necesitas una puerta que no lo pida.</b> Con «Contraseña y móvil» solo en SSH, "
+            "entra y cámbialo desde aquí. Con «Contraseña y móvil» en <b>sudo</b> y en las <b>ventanas de "
+            "administrador</b> no podrás cambiarlo desde la sesión. Y si lo pones en la <b>pantalla de inicio</b> y "
+            "en la <b>consola</b>, no queda ninguna entrada local sin móvil. Para esos casos hay que arrancar en el "
+            "modo de recuperación (ver «docs/modo-estricto.md»). Cada sitio es opcional.")))
         sites.add(note)
         modes = Adw.PreferencesGroup(title="Qué significa cada modo")
         for title, sub in (
@@ -1014,7 +1018,7 @@ class Window(Adw.ApplicationWindow):
         self.switch_busy = False
         on_sites = [s for s, m in state.items() if m.strip() in ("on", "strict")]
         self.stat_sites.set_label(f"{len(on_sites)} de {len(state)}" if state else "—")
-        short = {"gdm": "inicio y bloqueo", "sudo": "sudo", "polkit": "administrador", "ssh": "SSH"}
+        short = {"gdm": "inicio y bloqueo", "sudo": "sudo", "polkit": "administrador", "ssh": "SSH", "login": "consola"}
         self.stat_sites_names.set_label(", ".join(short.get(s, s) for s in on_sites) if on_sites
                                         else ("Ninguno: solo contraseña" if state else " "))
 
@@ -1045,6 +1049,8 @@ class Window(Adw.ApplicationWindow):
             return dlg.present(self)
         if mode != "strict":
             return self.apply_site(row, site, mode)
+        if site in ("gdm", "login"):
+            return self.confirm_strict_login(row, site)
         avisos = []
         if not [d for d in self.devices if not d.get("revoked_at")]:
             avisos.append("<b>No hay ningún móvil vinculado:</b> en cuanto lo actives, no podrás entrar por este "
@@ -1075,7 +1081,43 @@ class Window(Adw.ApplicationWindow):
         dlg.connect("response", answered)
         dlg.present(self)
 
-    def apply_site(self, row, site, mode):
+    def confirm_strict_login(self, row, site):
+        """3.3: «Contraseña y móvil» al iniciar sesión (pantalla de inicio o consola): opcional, con aviso fuerte."""
+        nombre = "la pantalla de inicio y de bloqueo" if site == "gdm" else "la consola de texto"
+        otro = "login" if site == "gdm" else "gdm"
+        otro_nombre = "la consola de texto" if site == "gdm" else "la pantalla de inicio"
+        otro_estricto = self.site_state.get(otro) == "strict"
+        activos = [d for d in self.devices if not d.get("revoked_at")]
+        partes = [
+            f"Con «Contraseña y móvil» en {nombre}, además de la contraseña habrá que aprobar con la huella en el móvil. "
+            "<b>Entrar solo con el móvil, sin contraseña, deja de valer</b> en la pantalla de inicio."
+            if site == "gdm" else
+            f"Con «Contraseña y móvil» en {nombre}, además de la contraseña habrá que aprobar con la huella en el móvil.",
+            "Si pierdes el móvil, no hay red o el servicio falla, <b>no podrás iniciar sesión por aquí</b>.",
+        ]
+        if otro_estricto:
+            partes.append(f"<b>Atención:</b> {otro_nombre} también exige el móvil. Quedaría <b>ninguna entrada local sin móvil</b>: "
+                          "solo el modo de recuperación del arranque (ver «docs/modo-estricto.md»), que no está probado en todos los equipos.")
+        else:
+            partes.append(f"Te quedaría {otro_nombre} con la contraseña sola para recuperar el equipo: no la pongas también en «Contraseña y móvil» "
+                          "si no tienes probado el modo de recuperación.")
+        if not activos:
+            partes.append("<b>No hay ningún móvil vinculado:</b> en cuanto lo actives, no podrás entrar por aquí.")
+        dlg = Adw.AlertDialog(heading=f"¿Exigir el móvil en {nombre}?", body="\n\n".join(partes), body_use_markup=True)
+        dlg.add_response("cancel", "Cancelar")
+        dlg.add_response("ok", "Exigir el móvil")
+        dlg.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.set_close_response("cancel")
+
+        def answered(_d, response):
+            if response == "ok":
+                self.apply_site(row, site, "strict", confirmed=True)
+            else:
+                run([GDM, "status-all"], self.got_gdm)
+        dlg.connect("response", answered)
+        dlg.present(self)
+
+    def apply_site(self, row, site, mode, confirmed=False):
         row.set_sensitive(False)
         title = row.get_title()
         label = dict(MODES).get(mode, mode)
@@ -1088,7 +1130,7 @@ class Window(Adw.ApplicationWindow):
                 self.toast(friendly_error(err))
             run([GDM, "status-all"], self.got_gdm)
 
-        run(["pkexec", GDM, mode, site], done)
+        run(["pkexec", GDM, mode, site] + (["--confirmado"] if confirmed else []), done)
 
     def on_switch(self, row, _pspec, site):
         if self.switch_busy:
@@ -1162,6 +1204,13 @@ class Window(Adw.ApplicationWindow):
                                 subtitle=f"{'Conectado ahora' if on else 'Sin conexión'} · añadido {ago(d['created_at'])} · "
                                          f"clave en {where}{verified}" + (f" · app {app}" if app else ""))
             row.add_prefix(circle_icon("phone", "ok" if on else ""))
+            # Aviso (no bloquea): parche de seguridad del móvil muy antiguo, según la atestación al vincular.
+            m = re.search(r"parche de seguridad (\d{4})-(\d{2})", d["attestation"])
+            if m:
+                meses = (time.gmtime().tm_year - int(m.group(1))) * 12 + (time.gmtime().tm_mon - int(m.group(2)))
+                if meses > 12:
+                    row.add_suffix(chip(f"Parche de {m.group(1)}-{m.group(2)}", "warn"))
+                    row.set_subtitle(row.get_subtitle() + f" · el parche de seguridad del móvil tiene {meses} meses (se mira al vincular)")
             row.add_suffix(chip("Puede aprobar" if on else "Desconectado", "ok" if on else ""))
             btn = Gtk.Button(label="Quitar", valign=Gtk.Align.CENTER, css_classes=["destructive-action", "flat"])
             btn.connect("clicked", self.on_revoke, d)
