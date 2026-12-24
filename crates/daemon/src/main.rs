@@ -241,10 +241,11 @@ fn pair_device(
                 serials_csv = serials.join(",");
                 format!("{summary}{}", check_revocation(st, &serials)?)
             }
-            // SOLO PRUEBAS (--allow-unattested): el emulador de Android da una cadena de atestación por
-            // software que no termina en Google. En el servicio normal esto sigue siendo un error.
-            Err(e) if st.allow_unattested && format!("{e:#}").contains("raíz de atestación de Google") => {
-                "SIN VERIFICAR (modo pruebas): atestación de software (emulador)".to_string()
+            // SOLO PRUEBAS (--allow-unattested): el emulador de Android da una cadena de atestación por software
+            // que no termina en Google, y una app de depuración instalada al lado de la oficial (otro nombre de
+            // paquete y otra firma) no pasa la comprobación de la app. En el servicio normal sigue siendo un error.
+            Err(e) if st.allow_unattested => {
+                format!("SIN VERIFICAR (modo pruebas): atestación no válida ({e:#})")
             }
             Err(e) => return Err(e),
         }

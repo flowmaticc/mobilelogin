@@ -67,6 +67,14 @@ Antes de activar «contraseña y móvil» en un PC real, dejar una terminal de r
 - ☐ 48: el token de entrada solo llega a `gnome-shell` (necesita una sesión de GNOME con D-Bus).
 - ☐ 54: la app rechaza una actualización de la APK con trozos alterados.
 
+## Probar en un móvil real SIN tocar la app oficial
+
+La APK de depuración se instala **al lado** de la oficial (nombre de paquete `org.mobilelogin.app.debug`, otra firma), así que no
+toca la app instalada ni sus claves ni su vinculación. Para el PC de pruebas se usa un `mobilelogind` propio con
+`--allow-unattested` (en otro puerto), que acepta la atestación de una app de depuración. Se vincula con el enlace de
+depuración (`adb shell am start -a android.intent.action.VIEW -d 'mobilelogin://pair?d=…' org.mobilelogin.app.debug`), sin
+cámara. Sirve para medir la detección del PC (3.1) y para probar la huella real.
+
 ## Cómo repetir lo automatizado
 
 ```bash

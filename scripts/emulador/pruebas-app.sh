@@ -19,7 +19,7 @@ req() {  # req SALIDA [opciones de ctl test]  → lanza una solicitud en segundo
 vuelta_inicio() { $E shell input keyevent KEYCODE_HOME; sleep 1; }
 espera_pantalla() { "$UI" wait "$1" "${2:-15}" >/dev/null; }
 
-abrir_app() { $E shell am start -n org.mobilelogin.app/.MainActivity >/dev/null 2>&1; sleep 2; }
+abrir_app() { $E shell am start -n org.mobilelogin.app.debug/org.mobilelogin.app.MainActivity >/dev/null 2>&1; sleep 2; }
 ir() { "$UI" tap "$1" >/dev/null; sleep 1; }   # cambia de sección con la barra inferior (Resumen, Mis PC, Actividad, Ajustes)
 
 echo "== T2 · A3: interrumpir la huella NO rechaza, y «Usar la huella» la vuelve a pedir"

@@ -2,7 +2,7 @@
 # Prueba MobileLogin en una distribución, en una VM desechable SIN escritorio (imagen «cloud»):
 # arranca la imagen con QEMU/KVM, compila el proyecto dentro, construye e instala el paquete (.deb o .rpm),
 # comprueba el servicio (y SELinux), recorre «mobilelogin-gdm» y pasa las pruebas de PAM.
-#   scripts/distros/probar-distro.sh debian13|ubuntu2604|fedora44|opensuse [IMAGEN.qcow2]
+#   scripts/distros/probar-distro.sh debian13|ubuntu2604|fedora44|opensuse|arch [IMAGEN.qcow2]
 # Todo va al disco indicado por ML_DISTROS_DIR (por defecto /mnt/wd-red-1tb/MobileLogin-Distros): disco en capa
 # sobre la imagen (12 GB como máximo, fino), que se BORRA al terminar. Compila dentro de la VM, no aquí.
 set -uo pipefail
@@ -16,6 +16,7 @@ case "$NAME" in
   debian*|ubuntu*) FAM=deb ;;
   fedora*|rhel*|rocky*|alma*) FAM=rpm ;;
   opensuse*|suse*) FAM=suse ;;
+  arch*) FAM=arch ;;   # sin paquete: se compila y se pasan las pruebas de PAM (Arch no tiene .deb ni .rpm de MobileLogin)
   *) echo "familia desconocida: $NAME"; exit 2 ;;
 esac
 mkdir -p "$W/run/$NAME"; R="$W/run/$NAME"
@@ -53,6 +54,9 @@ echo "== código fuente a la VM"
 tar cf - crates pam Cargo.toml Cargo.lock packaging scripts gui install.sh LICENSE 2>/dev/null | "${SSH[@]}" 'rm -rf ~/ml && mkdir ~/ml && tar xf - -C ~/ml 2>/dev/null'
 if [[ $FAM == deb ]]; then
   DEPS='sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential pkg-config libpam0g-dev libsqlite3-dev curl ca-certificates pamtester openssl python3 python3-gi gir1.2-adw-1 xz-utils >/dev/null'
+elif [[ $FAM == arch ]]; then
+  # pamtester solo está en el AUR: se usa el sustituto mínimo de pamtester-mini.c.
+  DEPS='sudo pacman -Syu --noconfirm --needed base-devel pam sqlite curl openssl python >/dev/null 2>&1; (cd ~/ml && sudo gcc -O1 -o /usr/local/bin/pamtester scripts/distros/pamtester-mini.c -lpam); true'
 elif [[ $FAM == suse ]]; then
   # openSUSE no trae pamtester: se usa el sustituto mínimo de pamtester-mini.c (compilado en la VM).
   DEPS='sudo zypper -n -q install gcc make pam-devel sqlite3-devel curl openssl python3 python3-gobject rpm-build tar gzip >/dev/null; command -v pamtester >/dev/null || sudo zypper -n -q install pamtester >/dev/null 2>&1 || (cd ~/ml && sudo gcc -O1 -o /usr/local/bin/pamtester scripts/distros/pamtester-mini.c -lpam); true'
@@ -61,6 +65,10 @@ else
 fi
 echo "== dependencias y Rust"
 "${SSH[@]}" "$DEPS && curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null 2>&1; ~/.cargo/bin/rustc --version" 2>&1 | tail -3
+if [[ $FAM == arch ]]; then
+  echo "== compilar (Arch no tiene paquete de MobileLogin)"
+  "${SSH[@]}" ". ~/.cargo/env; cd ~/ml && cargo build --workspace 2>&1 | tail -1; gcc -O2 -Wall -Wextra -Werror -fPIC -shared -o /tmp/pam_mobilelogin.so pam/pam_mobilelogin.c -lpam && echo 'el módulo PAM compila en Arch'" 2>&1 | tail -3
+else
 echo "== compilar y construir el paquete"
 if [[ $FAM == deb ]]; then PK='packaging/build-deb.sh'; else PK='packaging/build-rpm.sh'; fi   # suse y rpm usan el mismo
 "${SSH[@]}" ". ~/.cargo/env; cd ~/ml && VERSION=9.9.9 REPO=test/repo $PK 2>&1 | tail -3; cargo build --workspace 2>&1 | tail -1" 2>&1 | tail -6
@@ -86,6 +94,7 @@ case $FAM in
   *) "${SSH[@]}" 'sudo dnf remove -y -q mobilelogin >/dev/null 2>&1' ;;
 esac
 "${SSH[@]}" 'sudo grep -rEc "^[[:blank:]]*[^#[:blank:]].*pam_mobilelogin" /etc/pam.d | awk -F: "{s+=\$2} END{print \"líneas PAM de MobileLogin tras desinstalar: \" s+0}"; sudo -n true && echo "sudo funciona tras desinstalar"'
+fi
 echo "== pruebas de PAM con el móvil simulado"
 for t in prueba-pam.sh prueba-gdm-pam.sh prueba-pam-fallos.sh; do
   echo "-- $t"

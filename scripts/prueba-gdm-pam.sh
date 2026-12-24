@@ -38,7 +38,7 @@ reset; mkdir "$d/shim"; printf '#!/bin/sh\nexit 1\n' > "$d/shim/awk"; chmod +x "
 PATH="$d/shim:$PATH" sh $G on sudo >/dev/null 2>&1; rc=$?
 chk "G1 awk falla: salida distinta de 0" si "$([[ $rc -ne 0 ]] && echo si || echo no)"
 chk "G1 awk falla: sudo y sudo-i intactos" si "$(iguales)"
-for f in sudo sudo-i; do chk "G1 $f no vacío" si "$([[ -s /etc/pam.d/$f ]] && echo si || echo no)"; done
+for f in sudo sudo-i; do [[ -f /etc/pam.d/$f ]] || continue; chk "G1 $f no vacío" si "$([[ -s /etc/pam.d/$f ]] && echo si || echo no)"; done
 
 # G2: leyendo sudo sin parar mientras se alterna on/off, nunca debe verse ausente o vacío
 reset; ( for i in $(seq 1 150); do sh $G on sudo >/dev/null 2>&1; sh $G off sudo >/dev/null 2>&1; done ) &
@@ -100,6 +100,7 @@ reset; aviso=$(PATH="$d/ctl:$PATH" sh $G strict all 2>&1 >/dev/null | grep -c 'n
 chk "U2 sin aviso con un móvil activo" 0 "$aviso"
 
 # 3.3: «contraseña y móvil» al iniciar sesión (gdm) y en la consola (login): solo si se pide con --confirmado
+if [[ -f /etc/pam.d/gdm-password ]]; then   # (un servidor sin GNOME no tiene gdm-password)
 reset; sh $G strict gdm >/dev/null 2>&1; rc=$?
 chk "3.3 strict gdm sin --confirmado: error y no cambia nada" si "$([[ $rc -ne 0 && $(iguales) == si ]] && echo si || echo no)"
 reset; sh $G on gdm >/dev/null 2>&1
@@ -113,6 +114,7 @@ sh $G off gdm >/dev/null 2>&1
 chk "3.3 off gdm lo deja todo idéntico" si "$(iguales)"
 sh $G strict all >/dev/null 2>&1
 chk "3.3 «strict all» no toca gdm" off "$(sh $G status-all | awk '$1=="gdm"{print $2}')"
+fi
 if [[ -f /etc/pam.d/login ]]; then
   reset; sh $G on all >/dev/null 2>&1
   chk "3.3 «on all» no toca la consola (login)" off "$(sh $G status-all | awk '$1=="login"{print $2}')"

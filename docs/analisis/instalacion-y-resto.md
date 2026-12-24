@@ -8,8 +8,8 @@ Gravedad: Media / Baja / Info. ✅ = corregido y probado.
 | Parte | Leído | Estado |
 | --- | --- | --- |
 | 4.1 Instalación y ayudantes | `packaging/lib/post-install`, `pre-remove`, `debian/*`, `mobilelogin-firewall`, `mobilelogin-credentials`, `mobilelogin-update` (entero), `mobilelogin-mdns`, `stage.sh`, las unidades de systemd | Completo |
-| 4.2 `ctl` y `proto` | `crates/ctl/src/main.rs` (casi todo) y las utilidades, la codificación de firmas, los sockets y los mensajes de `crates/proto/src/lib.rs`; el resto de `proto` (verificación, atestación) solo en lo que tocaron los cambios | Parcial |
-| 4.3 `gui/*` | Lo que usa `pkexec` y todo lo que se cambió en este trabajo; no se ha releído el resto de `mobilelogin-settings` | Parcial |
+| 4.2 `ctl` y `proto` | `crates/ctl/src/main.rs` (casi todo) y de `crates/proto/src/lib.rs` las utilidades, claves y firmas (`verify`, `sign`), los mensajes firmados (`AuthChallenge`, `ActionChallenge`, `pair_message`, `conn_message`), los sockets y los mensajes de red; `attest.rs` en lo que tocaron los cambios (campo del parche y revocación) | Casi completo |
+| 4.3 `gui/*` | Todas las llamadas a programas (`run`, `pkexec`, `subprocess`), todo el texto con formato y lo que se cambió en este trabajo; no se ha releído línea a línea el dibujo de las páginas | Casi completo |
 | 4.4 `android/` | El manifiesto, `Security.kt`, `Updater.kt`, `Keys.kt`, el certificado fijado de `Link.kt` y los ficheros que se cambiaron (`LinkService`, `Hub`, `ApprovalActivity`, `Notifications`, `Biometric`, `MainActivity`, `Store`, `WizardActivity`, `ScanActivity`); no `Discovery.kt` ni `HostActivity.kt` a fondo | Casi completo |
 | 4.5 `phone-sim`, scripts, CI | `.github/workflows/ci.yml` y `release.yml` (permisos, secretos, acciones); de `phone-sim` y los scripts, solo lo que se ejecutó | Parcial |
 
@@ -35,12 +35,19 @@ que llevan su comentario o texto exacto.
 | # | Gravedad | Hallazgo | Estado |
 | --- | --- | --- | --- |
 | C1 | Info | `--socket RUTA` permite que `pkexec mobilelogin-ctl` (root) se conecte a un socket elegido por quien lo invoca. Solo envía las peticiones del protocolo y no entrega secretos | Aceptado |
-| C2 | Baja | Si no hay socket del sistema y `XDG_RUNTIME_DIR` no está definido, `client_socket` usa `/tmp/mobilelogin-UID/…`, una ruta predecible en un directorio compartido | Solo afecta al modo de prototipo sin servicio del sistema. Pendiente: crear el directorio con modo 0700 y comprobar el propietario |
+| C2 | Baja | Si no hay socket del sistema y `XDG_RUNTIME_DIR` no está definido, `client_socket` usa `/tmp/mobilelogin-UID/…`, una ruta predecible en un directorio compartido | ✅ `client_socket` no usa la carpeta si ya existe y es de otro usuario |
 | C3 | Info | `ctl test --service` acepta texto libre; el móvil lo enseña como etiqueta | Solo root o un administrador con `pkexec` |
 
 **Qué está bien:** la codificación de lo que firma el móvil lleva una etiqueta de dominio por tipo de mensaje y campos con longitud
 (`put`), así que dos mensajes distintos no pueden dar los mismos bytes; `MAX_LINE` limita cada línea; los mensajes nuevos de esta
 versión (`origin`, `Report`, `Notice`) llevan valores por defecto y no cambian lo que se firma; el origen se limpia (`clean_origin`).
+
+| # | Gravedad | Hallazgo | Estado |
+| --- | --- | --- | --- |
+| P1 | Info | Lo que firma el móvil lleva una etiqueta de dominio distinta por tipo (`AUTH`, `CONN`, `PAIR`, `ACTION`) y todos los campos con su longitud: no hay confusión entre mensajes. `AuthChallenge` incluye el equipo, el usuario, el servicio, el `nonce` y los plazos; **no** incluye el origen (IP), que se envía aparte solo para mostrarlo | Correcto; documentado |
+| P2 | Info | Las firmas ECDSA P-256 son maleables (`s` o `n-s`), pero cada solicitud solo se decide una vez, así que no sirve para nada | Aceptado |
+| P3 | Info | `display_code` toma 4 bytes del hash módulo 10^6: sesgo mínimo y no es un secreto (solo ayuda a comparar con el PC) | Aceptado |
+| P4 | Info | `ActionChallenge` incluye el dispositivo, así que un reto firmado por un móvil no sirve para otro | Correcto |
 
 ## 4.3 `gui/*`
 
@@ -49,7 +56,8 @@ versión (`origin`, `Report`, `Notice`) llevan valores por defecto y no cambian 
 - Los nombres de móvil se escapan con `markup_escape_text` donde se usan con formato; los diálogos nuevos
   («¿Es tu móvil?», «Quitar») lo hacen.
 - La franja de actualización (U5) usa el texto de `project.json`, que solo escribe root.
-- Pendiente: relectura completa de `mobilelogin-settings` (1300 líneas).
+- Las órdenes con `pkexec` son todas de la lista cerrada de la interfaz. El nombre de la wifi (`nmcli`) va como un argumento aparte a `trust-network --label` (sin shell) y se escapa al mostrarlo. El reinicio usa `sh -c 'exec "$0"'` con la ruta como parámetro, sin interpretarla.
+- Pendiente: relectura línea a línea del dibujo de las páginas.
 
 ## 4.4 `android/`
 

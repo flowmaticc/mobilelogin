@@ -35,6 +35,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // La app de depuración se instala AL LADO de la oficial (otro nombre de paquete y otra firma): se puede probar en un
+            // móvil real sin tocar la app instalada ni sus claves. Con un PC de pruebas (mobilelogind --allow-unattested).
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = false
             if (releaseKeystore != null) signingConfig = signingConfigs.getByName("release")

@@ -116,10 +116,18 @@ pub const SYSTEM_SOCKET: &str = "/run/mobilelogin/ctl.sock";
 /// Socket que usan los clientes: el del sistema si existe; si no, el del usuario.
 pub fn client_socket(uid: u32) -> PathBuf {
     if Path::new(SYSTEM_SOCKET).exists() {
-        PathBuf::from(SYSTEM_SOCKET)
-    } else {
-        default_socket(uid)
+        return PathBuf::from(SYSTEM_SOCKET);
     }
+    let p = default_socket(uid);
+    // El socket del usuario puede estar en /tmp (sin XDG_RUNTIME_DIR): si su carpeta ya existe y es de OTRO usuario,
+    // alguien la preparó para hacerse pasar por el servicio; no se usa (C2 de docs/analisis/instalacion-y-resto.md).
+    if let Some(dir) = p.parent() {
+        use std::os::unix::fs::MetadataExt;
+        if std::fs::metadata(dir).is_ok_and(|m| m.uid() != uid) {
+            return PathBuf::from("/nonexistent/mobilelogin-carpeta-de-otro-usuario");
+        }
+    }
+    p
 }
 
 fn put(buf: &mut Vec<u8>, field: &[u8]) {

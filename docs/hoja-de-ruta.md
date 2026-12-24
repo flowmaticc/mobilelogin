@@ -90,7 +90,8 @@ Depende de los puntos 1 y 4.
 ## 6. Otras distribuciones y servidores (`notas/siguientes-pasos-otras-distros.md`)
 
 **Hecho el 2026-12-24 (sin escritorio, con `scripts/distros/probar-distro.sh`):** Debian 13, Ubuntu Server 26.04, Fedora 44 con SELinux y openSUSE Tumbleweed. Todo correcto.
-Falta: Arch y todas las variantes con escritorio (GDM, KDE/Kubuntu).
+Arch Linux (sin paquete) también pasa las pruebas de PAM.
+Falta: todas las variantes con escritorio (GDM, KDE/Kubuntu).
 
 VM por distribución (Debian 13, Fedora con SELinux, Arch, Ubuntu Server, Kubuntu); política SELinux y
 AppArmor; repositorios firmados con GPG (APT y DNF); KDE y otros escritorios; móvil fuera de la red
