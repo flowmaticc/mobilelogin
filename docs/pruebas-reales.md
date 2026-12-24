@@ -18,7 +18,8 @@ Antes de activar «contraseña y móvil» en un PC real, dejar una terminal de r
 - ☐ Pantalla de inicio y de bloqueo de GNOME con un móvil real (aprobar con la huella, rechazar, contraseña sin tocar el móvil).
 - ☐ Con el móvil bloqueado y la pantalla apagada, la solicitud enciende la pantalla (full-screen intent) y pide la huella.
 
-- ☐ **3.3:** `sudo mobilelogin-gdm strict gdm --confirmado` con un móvil real: la pantalla de inicio y el bloqueo piden la contraseña **y** la huella; sin móvil no se entra; entrar solo con el móvil ya no vale; `off gdm` lo deja como estaba. Igual con `strict login` en una consola (Ctrl+Alt+F3). Con una terminal de root abierta.
+- ✅ **3.3 con la pila real de GDM y de la consola** (VM, móvil simulado, `scripts/prueba-inicio-estricto.sh`, 13 comprobaciones): con `strict gdm`, `gdm-password` solo deja entrar con contraseña buena **y** el móvil aprobando; sin móvil, con el móvil rechazando o con contraseña mala, no; `gdm-ovirtcred` desaparece; `off` lo deja con la contraseña sola. Igual con `login`.
+- ☐ **3.3 con el saludo gráfico de GDM y un móvil real** (el script solo pasa por la pila de autenticación): `sudo mobilelogin-gdm strict gdm --confirmado` con un móvil real: la pantalla de inicio y el bloqueo piden la contraseña **y** la huella; sin móvil no se entra; entrar solo con el móvil ya no vale; `off gdm` lo deja como estaba. Igual con `strict login` en una consola (Ctrl+Alt+F3). Con una terminal de root abierta.
 
 - ☐ **Endurecimiento opcional** (interruptores de «Dónde usar el móvil»): con la interfaz y `pkexec` reales, activar y desactivar cada uno; con «sudo no recuerda la autorización» y «contraseña y móvil», cada `sudo` pide el móvil. (✅ el script en la VM: `scripts/prueba-endurecer.sh`.)
 
