@@ -26,6 +26,7 @@ nueva, se añade su sección **antes** de firmarla y publicarla.
 - **Móvil: actualización desde GitHub** (Ajustes › «Buscar actualización en GitHub»): comprueba la firma Ed25519 del proyecto y la suma antes de entregar la APK a Android.
 - **Móvil rediseñado en secciones:** Resumen, Mis PC, Actividad y Ajustes.
 - **Contraseña y móvil también al iniciar sesión (opcional):** en la pantalla de inicio y bloqueo y en la consola de texto, con confirmación y avisos de recuperación; nunca se activa solo.
+- **Endurecimiento opcional** en la app de escritorio: sudo y las ventanas de administrador sin recordar la autorización, quitar un móvil solo con administrador, y activar o desactivar las actualizaciones automáticas.
 - Avisos en el PC: parche de seguridad del móvil muy antiguo y atestación revocada por Google después de vincular; estado de la app de cada móvil (al día, disponible, necesaria).
 - Compatibilidad entre versiones: el PC ignora los mensajes que no conoce y admite el protocolo anterior; un paquete puede exigir una versión mínima de la app.
 

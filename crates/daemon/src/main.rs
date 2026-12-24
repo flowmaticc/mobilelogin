@@ -495,6 +495,18 @@ fn recheck_revocations(st: &State) {
     }
 }
 
+/// Valor «yes» de CLAVE en /etc/mobilelogin/daemon.conf (líneas CLAVE=valor; se lee en cada uso, sin reiniciar).
+fn conf_flag(key: &str) -> bool {
+    std::fs::read_to_string("/etc/mobilelogin/daemon.conf").is_ok_and(|t| conf_flag_in(&t, key))
+}
+
+fn conf_flag_in(text: &str, key: &str) -> bool {
+    text.lines().any(|l| {
+        let l = l.trim();
+        !l.starts_with('#') && l.split_once('=').is_some_and(|(k, v)| k.trim() == key && v.trim().eq_ignore_ascii_case("yes"))
+    })
+}
+
 /// Guarda el origen de una solicitud (solo para mostrarlo) y olvida los de más de 10 minutos.
 fn set_origin(st: &State, request_id: &str, origin: Option<&str>) {
     let mut m = st.origins.lock_ok();
@@ -1428,6 +1440,9 @@ async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
             };
             match (who, owner) {
                 (Some(u), Some(o)) if u != o => denied(),
+                // R4 (opcional): con REVOKE_ADMIN_ONLY=yes en /etc/mobilelogin/daemon.conf, quitar un móvil exige ser
+                // administrador, no basta ser su dueño (un proceso del usuario no puede dejarle sin sudo en modo estricto).
+                (Some(_), _) if conf_flag("REVOKE_ADMIN_ONLY") => denied(),
                 _ => revoke(&st, &device_id),
             }
         }
@@ -1686,6 +1701,16 @@ async fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn lectura_de_daemon_conf() {
+        let t = "# comentario\nREVOKE_ADMIN_ONLY=yes\nOTRA = no\n";
+        assert!(super::conf_flag_in(t, "REVOKE_ADMIN_ONLY"));
+        assert!(!super::conf_flag_in(t, "OTRA"));
+        assert!(!super::conf_flag_in("#REVOKE_ADMIN_ONLY=yes", "REVOKE_ADMIN_ONLY"));
+        assert!(!super::conf_flag_in("REVOKE_ADMIN_ONLY=nope", "REVOKE_ADMIN_ONLY"));
+        assert!(!super::conf_flag_in("", "REVOKE_ADMIN_ONLY"));
+    }
 
     #[test]
     fn estado_de_la_app_del_movil() {

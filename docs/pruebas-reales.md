@@ -20,6 +20,8 @@ Antes de activar «contraseña y móvil» en un PC real, dejar una terminal de r
 
 - ☐ **3.3:** `sudo mobilelogin-gdm strict gdm --confirmado` con un móvil real: la pantalla de inicio y el bloqueo piden la contraseña **y** la huella; sin móvil no se entra; entrar solo con el móvil ya no vale; `off gdm` lo deja como estaba. Igual con `strict login` en una consola (Ctrl+Alt+F3). Con una terminal de root abierta.
 
+- ☐ **Endurecimiento opcional** (interruptores de «Dónde usar el móvil»): con la interfaz y `pkexec` reales, activar y desactivar cada uno; con «sudo no recuerda la autorización» y «contraseña y móvil», cada `sudo` pide el móvil. (✅ el script en la VM: `scripts/prueba-endurecer.sh`.)
+
 ## 2. sudo, polkit y SSH (en un PC con escritorio, con móvil real)
 
 - ✅ VM con móvil simulado: toda la matriz de `scripts/prueba-pam.sh` (aprobar, rechazar, sin móvil, sin respuesta, otro usuario).

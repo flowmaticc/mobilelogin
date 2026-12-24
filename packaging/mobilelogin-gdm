@@ -6,6 +6,8 @@
 #   mobilelogin-gdm on|off|strict [SITIO|all]  → root (la interfaz usa pkexec); por defecto «gdm»
 #   mobilelogin-gdm strict gdm|login --confirmado  → «contraseña y móvil» al iniciar sesión (opcional, ver abajo)
 #   mobilelogin-gdm diag                       → root: diagnóstico de solo lectura («Root protegido»)
+#   mobilelogin-gdm harden-status              → «id on|off» de cada endurecimiento opcional (sin root)
+#   mobilelogin-gdm harden ID on|off           → root. IDs: sudo-sin-recordar, polkit-sin-recordar, quitar-solo-admin, actualizar
 #   mobilelogin-gdm restart | update           → root
 # Sitios:
 #   gdm     pantalla de inicio y de bloqueo de GNOME: contraseña o móvil, lo que llegue antes
@@ -258,6 +260,54 @@ strict_warnings() {
   fi
 }
 
+# ---------------------------------------------------------------- endurecimientos opcionales (R3, R4, R6)
+SUDOERS_F=/etc/sudoers.d/zz-mobilelogin
+POLKIT_F=/etc/polkit-1/rules.d/49-mobilelogin-sin-recordar.rules
+DAEMON_CONF=/etc/mobilelogin/daemon.conf
+UPDATE_CONF=/etc/mobilelogin/update.conf
+conf_get() { [ -r "$1" ] && sed -n "s/^[[:blank:]]*$2[[:blank:]]*=[[:blank:]]*//p" "$1" | tail -n1 || true; }
+# Pone CLAVE=VALOR en un fichero de configuración (lo crea; cambia solo esa línea).
+conf_set() {
+  mkdir -p "$(dirname "$1")"; [ -f "$1" ] || : > "$1"
+  out="$(grep -Ev "^[[:blank:]]*$2[[:blank:]]*=" "$1" || true)"
+  { [ -n "$out" ] && printf '%s\n' "$out"; printf '%s=%s\n' "$2" "$3"; } | write "$1"
+}
+harden_status() {
+  [ -f "$SUDOERS_F" ] && echo "sudo-sin-recordar on" || echo "sudo-sin-recordar off"
+  [ -f "$POLKIT_F" ] && echo "polkit-sin-recordar on" || echo "polkit-sin-recordar off"
+  [ "$(conf_get "$DAEMON_CONF" REVOKE_ADMIN_ONLY)" = yes ] && echo "quitar-solo-admin on" || echo "quitar-solo-admin off"
+  [ "$(conf_get "$UPDATE_CONF" AUTO_UPDATE)" = no ] && echo "actualizar off" || echo "actualizar on"
+}
+harden_set() {  # ID on|off
+  case "$1:$2" in
+    sudo-sin-recordar:on)
+      # R3: sudo no recuerda la autorización: cada orden pasa de nuevo por PAM (y por el móvil en «contraseña y móvil»).
+      t="$(mktemp)"; printf '# Creado por MobileLogin (mobilelogin-gdm harden); se borra al desactivarlo.\nDefaults timestamp_timeout=0\n' > "$t"
+      chmod 0440 "$t"
+      if command -v visudo >/dev/null 2>&1; then visudo -cf "$t" >/dev/null 2>&1 || { rm -f "$t"; echo "visudo no acepta la regla; no se instala" >&2; return 1; }; fi
+      mkdir -p /etc/sudoers.d; mv -f "$t" "$SUDOERS_F" ;;
+    sudo-sin-recordar:off) rm -f "$SUDOERS_F" ;;
+    polkit-sin-recordar:on)
+      # R3: las acciones de MobileLogin (activar sitios, añadir móviles) piden la autorización cada vez, sin «keep».
+      mkdir -p /etc/polkit-1/rules.d
+      cat <<'JS' | write "$POLKIT_F"
+// Creado por MobileLogin (mobilelogin-gdm harden); se borra al desactivarlo.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.mobilelogin.manage" || action.id == "org.mobilelogin.gdm") {
+        return polkit.Result.AUTH_ADMIN;
+    }
+});
+JS
+      ;;
+    polkit-sin-recordar:off) rm -f "$POLKIT_F" ;;
+    quitar-solo-admin:on) conf_set "$DAEMON_CONF" REVOKE_ADMIN_ONLY yes ;;
+    quitar-solo-admin:off) conf_set "$DAEMON_CONF" REVOKE_ADMIN_ONLY no ;;
+    actualizar:on) conf_set "$UPDATE_CONF" AUTO_UPDATE yes ;;
+    actualizar:off) conf_set "$UPDATE_CONF" AUTO_UPDATE no ;;
+    *) echo "Uso: harden sudo-sin-recordar|polkit-sin-recordar|quitar-solo-admin|actualizar on|off" >&2; return 2 ;;
+  esac
+}
+
 # ---------------------------------------------------------------- diagnóstico (solo lectura)
 # «diag»: una línea por comprobación, «NIVEL|id|título|detalle» (NIVEL: ok, aviso, info). No cambia nada.
 # Es el diagnóstico de «Root protegido» (docs/propuestas.md, fase 1); como root lee más ficheros.
@@ -401,6 +451,14 @@ case "${1:-}" in
     need_root
     diagnose
     ;;
+  harden-status)
+    harden_status
+    ;;
+  harden)
+    need_root
+    harden_set "${2:-}" "${3:-}"
+    harden_status | grep "^${2:-} " || true
+    ;;
   update)
     need_root
     # Se ejecuta como servicio para que la actualización no muera con esta ventana.
@@ -430,7 +488,7 @@ case "${1:-}" in
     echo active
     ;;
   *)
-    echo "Uso: $0 status|status-all|on [sitio]|strict [sitio]|off [sitio]|diag|restart|update" >&2
+    echo "Uso: $0 status|status-all|on [sitio]|strict [sitio]|off [sitio]|diag|harden-status|harden ID on|off|restart|update" >&2
     exit 2
     ;;
 esac

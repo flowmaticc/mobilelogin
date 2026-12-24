@@ -678,7 +678,51 @@ class Window(Adw.ApplicationWindow):
         self.diag_btn.connect("clicked", self.on_diag)
         drow.add_suffix(self.diag_btn)
         self.diag_group.add(drow)
-        return self.page(sites, modes, test, self.diag_group)
+        # Endurecimientos opcionales (todos desactivados por defecto salvo las actualizaciones automáticas).
+        hard = Adw.PreferencesGroup(
+            title="Endurecimiento opcional",
+            description="Cada uno se activa por separado y se deshace aquí mismo. Piden la contraseña de administrador.")
+        self.harden_switches = {}
+        for hid, title, sub in (
+                ("sudo-sin-recordar", "sudo no recuerda la autorización",
+                 "Cada orden con sudo vuelve a pasar por la contraseña (y por el móvil, si lo exiges)"),
+                ("polkit-sin-recordar", "Las ventanas de administrador no recuerdan la autorización",
+                 "Activar sitios o añadir móviles pide la contraseña cada vez, no cada pocos minutos"),
+                ("quitar-solo-admin", "Quitar un móvil exige administrador",
+                 "Un programa tuyo no puede quitar tus móviles (y dejarte sin sudo en «Contraseña y móvil»)"),
+                ("actualizar", "Actualizar MobileLogin automáticamente",
+                 "Instala solo las versiones firmadas por el proyecto; si falla el arranque, vuelve a la anterior")):
+            row = Adw.SwitchRow(title=title, subtitle=sub)
+            row.connect("notify::active", self.on_harden, hid)
+            hard.add(row)
+            self.harden_switches[hid] = row
+        run([GDM, "harden-status"], self.got_harden)
+        return self.page(sites, modes, test, hard, self.diag_group)
+
+    def got_harden(self, ok, out, _err):
+        if not ok:
+            return
+        self.harden_busy = True
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] in self.harden_switches:
+                self.harden_switches[parts[0]].set_active(parts[1] == "on")
+        self.harden_busy = False
+
+    def on_harden(self, row, _pspec, hid):
+        if getattr(self, "harden_busy", False):
+            return
+        want = row.get_active()
+        row.set_sensitive(False)
+
+        def done(ok, _out, err):
+            row.set_sensitive(True)
+            if ok:
+                self.toast(f"{row.get_title()}: {'activado' if want else 'desactivado'}")
+            elif "126" not in err:
+                self.toast(friendly_error(err))
+            run([GDM, "harden-status"], self.got_harden)
+        run(["pkexec", GDM, "harden", hid, "on" if want else "off"], done)
 
     def on_diag(self, btn):
         btn.set_sensitive(False)
@@ -1256,6 +1300,15 @@ class Window(Adw.ApplicationWindow):
                 return
 
             def done(ok, _out, err):
+                if not ok and "administrador" in err:
+                    # «Quitar un móvil exige administrador» está activado: se repite pidiendo la contraseña.
+                    return run(["pkexec", CTL, "revoke", d["id"]], done2)
+                self.toast(f"«{d['name']}» quitado" if ok else friendly_error(err))
+                self.reload()
+
+            def done2(ok, _out, err):
+                if not ok and "126" in err:
+                    return
                 self.toast(f"«{d['name']}» quitado" if ok else friendly_error(err))
                 self.reload()
 
@@ -1298,6 +1351,9 @@ class Window(Adw.ApplicationWindow):
                 return
 
             def done(ok, _out, err):
+                if not ok and "administrador" in err:
+                    return run(["pkexec", CTL, "revoke", d["id"]],
+                               lambda ok2, _o, e2: (self.toast(f"«{d['name']}» quitado" if ok2 else friendly_error(e2)), self.reload()))
                 self.toast(f"«{d['name']}» quitado" if ok else friendly_error(err))
                 self.reload()
             run([CTL, "revoke", d["id"]], done)
