@@ -23,6 +23,7 @@ nueva, se añade su sección **antes** de firmarla y publicarla.
 - La app de escritorio avisa cuando el programa se ha actualizado, con un botón «Reiniciar».
 - App de escritorio: botón «Probar ahora», «Comprobación de seguridad» (qué deja pasar sin el móvil), resumen que mira también móviles y modo estricto, listas sin parpadeo.
 - En «contraseña y móvil», el PC espera hasta 12 segundos a que reconecte un móvil vinculado.
+- **El PC se anuncia en la red aunque no haya avahi** (servidores y distribuciones mínimas): `mobilelogin-mdns` responde por sí mismo (solo Python estándar) y cede el anuncio a avahi si aparece. Comprobado con un Samsung A7: con una dirección guardada equivocada, el móvil encontró el PC y la corrigió.
 - **El móvil vuelve a conectar antes cuando el servicio del PC se reinicia:** si la conexión es rechazada ya no pierde 6 s buscando por mDNS en cada intento, y espera menos entre los primeros reintentos (medido en un Samsung A7: de hasta 126 s a unos segundos en caídas cortas; ver `docs/medidas-reconexion-a7.md`).
 - **Móvil: actualización desde GitHub** (Ajustes › «Buscar actualización en GitHub»): comprueba la firma Ed25519 del proyecto y la suma antes de entregar la APK a Android.
 - **Móvil rediseñado en secciones:** Resumen, Mis PC, Actividad y Ajustes.

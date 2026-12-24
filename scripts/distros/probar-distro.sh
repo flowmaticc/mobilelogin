@@ -81,7 +81,7 @@ else
   "${SSH[@]}" 'cd ~/ml && sudo dnf install -y -q --setopt=install_weak_deps=False $(ls target/rpm/RPMS/*/*.rpm | head -n1) 2>&1 | tail -3'
 fi
 echo "== servicio y estado"
-"${SSH[@]}" 'systemctl is-active mobilelogind; sudo /usr/sbin/mobilelogin-ctl info --json | head -c 90; echo; sudo mobilelogin-gdm status-all; getenforce 2>/dev/null; sudo ausearch -m avc -ts boot 2>/dev/null | grep -c mobilelogin | sed "s/^/avisos SELinux de mobilelogin: /"'
+"${SSH[@]}" 'sleep 8; echo "mobilelogin-mdns: $(systemctl is-active mobilelogin-mdns) ($(command -v avahi-daemon >/dev/null && echo con avahi || echo sin avahi)); $(journalctl -u mobilelogin-mdns -n 1 --no-pager -o cat 2>/dev/null | cut -c1-110)"; systemctl is-active mobilelogind; sudo /usr/sbin/mobilelogin-ctl info --json | head -c 90; echo; sudo mobilelogin-gdm status-all; getenforce 2>/dev/null; sudo ausearch -m avc -ts boot 2>/dev/null | grep -c mobilelogin | sed "s/^/avisos SELinux de mobilelogin: /"'
 echo "== mobilelogin-gdm: sudo y ssh, de ida y vuelta"
 "${SSH[@]}" 'set -e; sudo mobilelogin-gdm on all >/dev/null 2>&1 || true; sudo mobilelogin-gdm status-all; sudo mobilelogin-gdm strict sudo 2>&1 | tail -3; sudo -n true && echo "sudo sigue funcionando sin móvil? (esperado: NO si strict)" ; ' 2>&1 | tail -8
 echo "(con strict activo y sin móvil, sudo debe fallar; se restaura con pre-remove)"

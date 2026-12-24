@@ -45,3 +45,16 @@ propia wifi). Sin cambios en esto.
 **Límites de la medida:** un solo móvil, una sola red, pocas repeticiones por caso; el servicio de pruebas se reinicia a mano y su
 anuncio mDNS no se renueva como lo haría el servicio real (en el PC real `mobilelogin-mdns` se reinicia con el servicio).
 No se midieron los escenarios con datos móviles, VPN, suspensión del PC ni cambio de IP.
+
+## Descubrimiento del PC sin avahi (responder mDNS propio)
+
+`packaging/mobilelogin-mdns` responde ahora por sí mismo cuando no hay avahi (`--sin-avahi` lo fuerza). Prueba con el A7 real, wifi de
+casa, avahi **sin** anunciar este servicio (solo el responder propio):
+
+| Situación | Resultado |
+| --- | --- |
+| Dirección guardada en el móvil: `192.168.1.250` (nadie contesta), con el responder | Conectó a los **2,6 s** y corrigió la dirección guardada a `192.168.1.106` |
+| La misma, **sin** el responder (control) | No conectó en 25 s; la dirección siguió mal |
+
+Los paquetes se comprueban sin red con `scripts/prueba-mdns.py` (16 comprobaciones, también en la CI). Falta probar la renovación al cambiar
+de IP del PC y la cesión a avahi cuando aparece.
