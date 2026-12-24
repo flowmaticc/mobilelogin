@@ -458,6 +458,22 @@ fn rate_limited(st: &State, user: &str) -> bool {
     false
 }
 
+/// Estado de la app de un móvil frente a la APK que trae este PC: `necesaria` (por debajo de la versión mínima
+/// del paquete), `disponible` (hay una más nueva) u `ok`. Sin APK en el paquete o sin versión conocida, nada.
+fn app_status(apk: Option<&ApkInfo>, code: Option<i64>) -> Option<String> {
+    let (apk, code) = (apk?, code?);
+    Some(
+        if apk.min_app_version_code.is_some_and(|m| code < m) {
+            "necesaria"
+        } else if code < apk.version_code {
+            "disponible"
+        } else {
+            "ok"
+        }
+        .to_string(),
+    )
+}
+
 /// Guarda el origen de una solicitud (solo para mostrarlo) y olvida los de más de 10 minutos.
 fn set_origin(st: &State, request_id: &str, origin: Option<&str>) {
     let mut m = st.origins.lock_ok();
@@ -654,6 +670,10 @@ where
                 if let Some(v) = &app_version_name {
                     let db = st.db.lock_ok();
                     db::set_app_version(&db, &device_id, v)?;
+                }
+                if let Some(code) = app_version_code {
+                    let db = st.db.lock_ok();
+                    db::set_app_version_code(&db, &device_id, code)?;
                 }
                 // Si el PC trae una app más nueva, se le ofrece al móvil.
                 if let (Some((info, _)), Some(code)) = (&st.apk, app_version_code) {
@@ -1450,6 +1470,7 @@ async fn handle_ctl(st: Arc<State>, stream: UnixStream) -> Result<()> {
                 let phones = st.phones.lock_ok();
                 for d in &mut devices {
                     d.connected = phones.contains_key(&d.id);
+                    d.app_status = app_status(st.apk.as_ref().map(|(i, _)| i), d.app_version_code);
                 }
                 CtlResponse::Devices { devices }
             })
@@ -1632,6 +1653,24 @@ async fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn estado_de_la_app_del_movil() {
+        let apk = |min| ApkInfo {
+            version_name: "0.4.0".into(),
+            version_code: 40,
+            sha256: String::new(),
+            signer_sha256: None,
+            min_app_version_code: min,
+        };
+        assert_eq!(super::app_status(Some(&apk(None)), Some(40)).as_deref(), Some("ok"));
+        assert_eq!(super::app_status(Some(&apk(None)), Some(50)).as_deref(), Some("ok"));
+        assert_eq!(super::app_status(Some(&apk(None)), Some(30)).as_deref(), Some("disponible"));
+        assert_eq!(super::app_status(Some(&apk(Some(35))), Some(30)).as_deref(), Some("necesaria"));
+        assert_eq!(super::app_status(Some(&apk(Some(35))), Some(36)).as_deref(), Some("disponible"));
+        assert_eq!(super::app_status(None, Some(30)), None);
+        assert_eq!(super::app_status(Some(&apk(None)), None), None);
+    }
 
     #[test]
     fn nombres_de_usuario_admitidos() {

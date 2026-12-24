@@ -76,6 +76,11 @@ pub fn open(path: &Path) -> Result<Connection> {
     c.execute_batch(SCHEMA)?;
     // Columna añadida en una versión posterior. Solo se ignora «ya existe»; cualquier otro
     // error (disco lleno, base dañada) se comunica.
+    if let Err(e) = c.execute("ALTER TABLE devices ADD COLUMN app_version_code INTEGER", []) {
+        if !e.to_string().contains("duplicate column name") {
+            return Err(e.into());
+        }
+    }
     if let Err(e) = c.execute("ALTER TABLE devices ADD COLUMN app_version TEXT", []) {
         if !e.to_string().contains("duplicate column name") {
             return Err(e.into());
@@ -239,7 +244,7 @@ pub fn device_active(c: &Connection, id: &str) -> Result<bool> {
 
 pub fn list_devices(c: &Connection) -> Result<Vec<DeviceInfo>> {
     let mut st = c.prepare(
-        "SELECT id, name, user, attestation, created_at, revoked_at, app_version FROM devices ORDER BY created_at",
+        "SELECT id, name, user, attestation, created_at, revoked_at, app_version, app_version_code FROM devices ORDER BY created_at",
     )?;
     let rows = st.query_map([], |r| {
         Ok(DeviceInfo {
@@ -250,10 +255,17 @@ pub fn list_devices(c: &Connection) -> Result<Vec<DeviceInfo>> {
             created_at: r.get(4)?,
             revoked_at: r.get(5)?,
             app_version: r.get(6)?,
+            app_version_code: r.get(7)?,
+            app_status: None,
             connected: false,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn set_app_version_code(c: &Connection, id: &str, code: i64) -> Result<()> {
+    c.execute("UPDATE devices SET app_version_code = ?2 WHERE id = ?1", params![id, code])?;
+    Ok(())
 }
 
 pub fn set_app_version(c: &Connection, id: &str, version: &str) -> Result<()> {

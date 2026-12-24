@@ -43,9 +43,10 @@ Antes de activar «contraseña y móvil» en un PC real, dejar una terminal de r
 - ✅ VM: más de 10 solicitudes por minuto → se pide la contraseña sin molestar al móvil.
 - ✅ emulador: sin solicitudes pendientes no queda ningún aviso de solicitud; la notificación permanente usa el canal
   «conexion-ok» con el PC conectado; los avisos de la app usan el canal nuevo sin punto.
-- ☐ **El punto gris del Pixel**: confirmar la causa con el punto visible (`adb shell dumpsys notification --noredact | grep
-  NotificationRecord | grep mobilelogin`), y ver el color verde de la notificación en el cajón. Ver A9 en
-  [propuestas.md](propuestas.md).
+- ✅ **Causa del punto gris del Pixel** (2026-12-24, `dumpsys notification` por adb inalámbrico): el canal `conexion` de la notificación
+  permanente tiene `mShowBadge=true` en el Pixel 10 (se creó en una versión antigua; Android no cambia un canal ya creado). Corregido
+  en el código con canales nuevos (`espera`, `conexion-ok`, `avisos-app`) que no ponen punto. ✅ en el emulador con una instalación nueva (canales sin punto, notificación verde). ☐ Falta, con la APK **publicada** instalada sobre
+  la 0.3.3 en el Pixel: que el punto desaparezca (borra el canal viejo) y ver el verde en el cajón. Ver A9 en [propuestas.md](propuestas.md).
 
 ## 5. Actualizaciones
 

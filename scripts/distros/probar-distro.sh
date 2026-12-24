@@ -2,19 +2,20 @@
 # Prueba MobileLogin en una distribución, en una VM desechable SIN escritorio (imagen «cloud»):
 # arranca la imagen con QEMU/KVM, compila el proyecto dentro, construye e instala el paquete (.deb o .rpm),
 # comprueba el servicio (y SELinux), recorre «mobilelogin-gdm» y pasa las pruebas de PAM.
-#   scripts/distros/probar-distro.sh debian13|fedora44 [IMAGEN.qcow2]
+#   scripts/distros/probar-distro.sh debian13|ubuntu2604|fedora44|opensuse [IMAGEN.qcow2]
 # Todo va al disco indicado por ML_DISTROS_DIR (por defecto /mnt/wd-red-1tb/MobileLogin-Distros): disco en capa
 # sobre la imagen (12 GB como máximo, fino), que se BORRA al terminar. Compila dentro de la VM, no aquí.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-NAME="${1:?distribución: debian13 | fedora44}"
+NAME="${1:?distribución: debian13 | ubuntu2604 | fedora44 | opensuse}"
 W="${ML_DISTROS_DIR:-/mnt/wd-red-1tb/MobileLogin-Distros}"
 IMG="${2:-$W/img/$NAME.qcow2}"
 [[ -f "$IMG" ]] || { echo "falta la imagen $IMG"; exit 2; }
 PORT=$((2300 + RANDOM % 200))
 case "$NAME" in
-  debian*) FAM=deb ;;
+  debian*|ubuntu*) FAM=deb ;;
   fedora*|rhel*|rocky*|alma*) FAM=rpm ;;
+  opensuse*|suse*) FAM=suse ;;
   *) echo "familia desconocida: $NAME"; exit 2 ;;
 esac
 mkdir -p "$W/run/$NAME"; R="$W/run/$NAME"
@@ -52,17 +53,22 @@ echo "== código fuente a la VM"
 tar cf - crates pam Cargo.toml Cargo.lock packaging scripts gui install.sh LICENSE 2>/dev/null | "${SSH[@]}" 'rm -rf ~/ml && mkdir ~/ml && tar xf - -C ~/ml 2>/dev/null'
 if [[ $FAM == deb ]]; then
   DEPS='sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential pkg-config libpam0g-dev libsqlite3-dev curl ca-certificates pamtester openssl python3 python3-gi gir1.2-adw-1 xz-utils >/dev/null'
+elif [[ $FAM == suse ]]; then
+  # openSUSE no trae pamtester: se usa el sustituto mínimo de pamtester-mini.c (compilado en la VM).
+  DEPS='sudo zypper -n -q install gcc make pam-devel sqlite3-devel curl openssl python3 python3-gobject rpm-build tar gzip >/dev/null; command -v pamtester >/dev/null || sudo zypper -n -q install pamtester >/dev/null 2>&1 || (cd ~/ml && sudo gcc -O1 -o /usr/local/bin/pamtester scripts/distros/pamtester-mini.c -lpam); true'
 else
   DEPS='sudo dnf install -y -q gcc make pam-devel sqlite-devel curl openssl python3 python3-gobject libadwaita rpm-build pamtester policycoreutils selinux-policy audit >/dev/null'
 fi
 echo "== dependencias y Rust"
 "${SSH[@]}" "$DEPS && curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null 2>&1; ~/.cargo/bin/rustc --version" 2>&1 | tail -3
 echo "== compilar y construir el paquete"
-if [[ $FAM == deb ]]; then PK='packaging/build-deb.sh'; else PK='packaging/build-rpm.sh'; fi
+if [[ $FAM == deb ]]; then PK='packaging/build-deb.sh'; else PK='packaging/build-rpm.sh'; fi   # suse y rpm usan el mismo
 "${SSH[@]}" ". ~/.cargo/env; cd ~/ml && VERSION=9.9.9 REPO=test/repo $PK 2>&1 | tail -3; cargo build --workspace 2>&1 | tail -1" 2>&1 | tail -6
 echo "== instalar el paquete"
 if [[ $FAM == deb ]]; then
   "${SSH[@]}" 'cd ~/ml && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ./target/mobilelogin_9.9.9_*.deb 2>&1 | tail -3'
+elif [[ $FAM == suse ]]; then
+  "${SSH[@]}" 'cd ~/ml && sudo zypper -n -q install --no-recommends --allow-unsigned-rpm $(ls target/rpm/RPMS/*/*.rpm | head -n1) 2>&1 | tail -3'
 else
   "${SSH[@]}" 'cd ~/ml && sudo dnf install -y -q --setopt=install_weak_deps=False $(ls target/rpm/RPMS/*/*.rpm | head -n1) 2>&1 | tail -3'
 fi
@@ -74,10 +80,14 @@ echo "(con strict activo y sin móvil, sudo debe fallar; se restaura con pre-rem
 echo "== diag"
 "${SSH[@]}" 'sudo mobilelogin-gdm diag 2>&1 | head -12'
 echo "== desinstalar: no debe quedar ninguna línea de MobileLogin en PAM"
-if [[ $FAM == deb ]]; then "${SSH[@]}" 'sudo apt-get remove -y -qq mobilelogin >/dev/null 2>&1'; else "${SSH[@]}" 'sudo dnf remove -y -q mobilelogin >/dev/null 2>&1'; fi
+case $FAM in
+  deb) "${SSH[@]}" 'sudo apt-get remove -y -qq mobilelogin >/dev/null 2>&1' ;;
+  suse) "${SSH[@]}" 'sudo zypper -n -q remove mobilelogin >/dev/null 2>&1' ;;
+  *) "${SSH[@]}" 'sudo dnf remove -y -q mobilelogin >/dev/null 2>&1' ;;
+esac
 "${SSH[@]}" 'sudo grep -rEc "^[[:blank:]]*[^#[:blank:]].*pam_mobilelogin" /etc/pam.d | awk -F: "{s+=\$2} END{print \"líneas PAM de MobileLogin tras desinstalar: \" s+0}"; sudo -n true && echo "sudo funciona tras desinstalar"'
 echo "== pruebas de PAM con el móvil simulado"
 for t in prueba-pam.sh prueba-gdm-pam.sh prueba-pam-fallos.sh; do
   echo "-- $t"
-  "${SSH[@]}" ". ~/.cargo/env; cd ~/ml && sudo -n env PATH=\$PATH:/usr/sbin:/sbin B=\$HOME/ml/target/debug timeout 600 bash scripts/$t > /tmp/$t.log 2>&1; echo \"código de salida: \$?\"; grep -E 'FALLA|TODO CORRECTO|HAY FALLOS|falta|^OK' /tmp/$t.log | awk '/^OK/{ok++; next} {print} END{print ok+0 \" comprobaciones OK\"}'; grep -qE '^OK' /tmp/$t.log || tail -8 /tmp/$t.log"
+  "${SSH[@]}" ". ~/.cargo/env; cd ~/ml && sudo -n env PATH=\$PATH:/usr/local/bin:/usr/sbin:/sbin B=\$HOME/ml/target/debug timeout 600 bash scripts/$t > /tmp/$t.log 2>&1; echo \"código de salida: \$?\"; grep -E 'FALLA|TODO CORRECTO|HAY FALLOS|falta|^OK' /tmp/$t.log | awk '/^OK/{ok++; next} {print} END{print ok+0 \" comprobaciones OK\"}'; grep -qE '^OK' /tmp/$t.log || tail -8 /tmp/$t.log"
 done

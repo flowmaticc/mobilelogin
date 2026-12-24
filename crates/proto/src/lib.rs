@@ -465,6 +465,13 @@ pub struct DeviceInfo {
     /// Versión de la app del móvil la última vez que se conectó.
     #[serde(default)]
     pub app_version: Option<String>,
+    /// Código de versión de la app la última vez que se conectó (Android).
+    #[serde(default)]
+    pub app_version_code: Option<i64>,
+    /// Estado de la app frente a la que trae este PC: `ok`, `disponible` (hay una más nueva) o `necesaria` (esta
+    /// ya no puede aprobar). Vacío si no se sabe.
+    #[serde(default)]
+    pub app_status: Option<String>,
     /// El móvil está conectado ahora mismo (puede aprobar al momento).
     #[serde(default)]
     pub connected: bool,

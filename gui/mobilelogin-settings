@@ -1170,10 +1170,18 @@ class Window(Adw.ApplicationWindow):
             self.device_rows.append(row)
             # Versión de la app (página «Servicio y actualizaciones»)
             if app:
-                uptodate = not latest or app == latest
-                arow = Adw.ActionRow(title=GLib.markup_escape_text(f"{d['name']} · app {app}"),
-                                     subtitle="" if uptodate else f"Se le ofrecerá la {latest} al conectarse")
-                arow.add_suffix(chip("Al día" if uptodate else "Se actualizará", "ok" if uptodate else "warn"))
+                # El PC dice si la app del móvil está al día, hay una más nueva o ya no puede aprobar.
+                status = d.get("app_status")
+                if status is None:  # PC antiguo: se compara el nombre de la versión
+                    status = "ok" if (not latest or app == latest) else "disponible"
+                label, kind, sub = {
+                    "ok": ("Al día", "ok", ""),
+                    "disponible": ("Se actualizará", "warn", f"Se le ofrecerá la {latest} al conectarse"),
+                    "necesaria": ("Actualización necesaria", "bad",
+                                  f"Esta app ya no puede aprobar; se le ofrecerá la {latest} y debe actualizarla"),
+                }.get(status, ("Al día", "ok", ""))
+                arow = Adw.ActionRow(title=GLib.markup_escape_text(f"{d['name']} · app {app}"), subtitle=sub)
+                arow.add_suffix(chip(label, kind))
                 self.apps_group.add(arow)
                 self.app_rows.append(arow)
         self.apps_group.set_visible(bool(self.app_rows))

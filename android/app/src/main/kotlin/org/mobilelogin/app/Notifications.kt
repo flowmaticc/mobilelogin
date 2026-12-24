@@ -11,7 +11,10 @@ import android.os.Build
 
 object Notifications {
     const val ONGOING_ID = 1
-    private const val CH_CONN = "conexion"
+    // Sin PC conectado. El canal antiguo «conexion» se creó en versiones anteriores CON punto sobre el icono (visto en
+    // el Pixel 10 con la 0.3.3) y Android no deja cambiarlo: se usa uno nuevo sin punto y se borra el viejo.
+    private const val CH_CONN = "espera"
+    private const val CH_CONN_OLD = "conexion"
     private const val CH_CONN_OK = "conexion-ok"
     private const val CH_REQ = "solicitudes"
     // Avisos de la app (actualización lista, móvil nuevo…): canal nuevo SIN punto sobre el icono. El antiguo
@@ -23,7 +26,9 @@ object Notifications {
     private fun nm(ctx: Context) = ctx.getSystemService(NotificationManager::class.java)
 
     fun ensureChannels(ctx: Context) {
+        // Si el servicio en primer plano aún usa un canal viejo, Android no deja borrarlo (se ignora y se borrará al reiniciar).
         runCatching { nm(ctx).deleteNotificationChannel(CH_UPD_OLD) }
+        runCatching { nm(ctx).deleteNotificationChannel(CH_CONN_OLD) }
         nm(ctx).createNotificationChannel(
             NotificationChannel(CH_UPD, "Avisos de la app", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "Actualizaciones de la app y avisos del PC (por ejemplo, un móvil nuevo vinculado)"

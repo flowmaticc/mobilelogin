@@ -37,6 +37,8 @@ jobs:
         run: packaging/build-rpm.sh
       - name: Firma de las actualizaciones (claves de prueba)
         run: scripts/prueba-firma.sh
+      - name: El actualizador vuelve atrás si la versión nueva no arranca (órdenes de pega)
+        run: sudo scripts/prueba-actualizador.sh
       - name: El actualizador acepta el paquete construido
         run: |
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)

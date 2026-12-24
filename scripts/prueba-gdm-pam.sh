@@ -12,6 +12,12 @@ cd "$(dirname "$0")/.."
 G=packaging/mobilelogin-gdm
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 cp -a /etc/pam.d "$d/orig"; rm -f "$d"/orig/*.orig-mobilelogin
+# openSUSE (y otras) guardan los servicios PAM del sistema en /usr/lib/pam.d y no en /etc/pam.d: para que estas
+# pruebas, que editan /etc/pam.d/NOMBRE directamente, tengan los ficheros, se copian aquí los que falten.
+for n in sudo sudo-i sshd gdm-password polkit-1; do
+  [[ -f "$d/orig/$n" ]] && continue
+  for v in /usr/lib/pam.d /usr/etc/pam.d /usr/share/pam.d; do [[ -f "$v/$n" ]] && { cp -a "$v/$n" "$d/orig/$n"; break; }; done
+done
 cp -a "$d/orig" "$d/pam"; mount --bind "$d/pam" /etc/pam.d
 # El guion exige que exista el módulo; si no está instalado, se simula dentro de este espacio.
 # (Debian/Ubuntu: /usr/lib/<arquitectura>/security; Fedora, RHEL y openSUSE: /usr/lib64/security.)
@@ -77,10 +83,13 @@ reset; if grep -q '^@include common-auth' /etc/pam.d/sudo; then
 fi
 
 # R2: strict solo en sudo avisa de que polkit permite quitarlo con la contraseña; en los dos, no avisa
+# (solo si el sistema tiene polkit: en un servidor mínimo no hay «polkit-1» y el aviso no aplica)
+if [[ -f /etc/pam.d/polkit-1 ]]; then
 reset; aviso=$(sh $G strict sudo 2>&1 >/dev/null | grep -c 'mismo modo')
 chk "R2 aviso con strict solo en sudo" 1 "$aviso"
 aviso=$(sh $G strict polkit 2>&1 >/dev/null | grep -c 'mismo modo')
 chk "R2 sin aviso con strict en sudo y polkit" 0 "$aviso"
+fi
 
 # U2: sin móvil activo, strict avisa (se simula mobilelogin-ctl sin móviles)
 reset; mkdir -p "$d/ctl"; printf '#!/bin/sh\necho "No hay móviles emparejados."\n' > "$d/ctl/mobilelogin-ctl"; chmod +x "$d/ctl/mobilelogin-ctl"

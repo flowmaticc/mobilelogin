@@ -10,8 +10,8 @@ Gravedad: Media / Baja / Info. ✅ = corregido y probado.
 | 4.1 Instalación y ayudantes | `packaging/lib/post-install`, `pre-remove`, `debian/*`, `mobilelogin-firewall`, `mobilelogin-credentials`, `mobilelogin-update` (entero), `mobilelogin-mdns`, `stage.sh`, las unidades de systemd | Completo |
 | 4.2 `ctl` y `proto` | `crates/ctl/src/main.rs` (casi todo) y las utilidades, la codificación de firmas, los sockets y los mensajes de `crates/proto/src/lib.rs`; el resto de `proto` (verificación, atestación) solo en lo que tocaron los cambios | Parcial |
 | 4.3 `gui/*` | Lo que usa `pkexec` y todo lo que se cambió en este trabajo; no se ha releído el resto de `mobilelogin-settings` | Parcial |
-| 4.4 `android/` | El manifiesto, `Security.kt` y los ficheros que se cambiaron (`LinkService`, `Hub`, `ApprovalActivity`, `Notifications`, `Biometric`, `MainActivity`, `Store`, `WizardActivity`, `ScanActivity`); no `Updater.kt`, `Keys.kt` ni `Link.kt` a fondo | Parcial |
-| 4.5 `phone-sim`, scripts, CI | Solo lo que se ejecutó en las pruebas | Sin hacer |
+| 4.4 `android/` | El manifiesto, `Security.kt`, `Updater.kt`, `Keys.kt`, el certificado fijado de `Link.kt` y los ficheros que se cambiaron (`LinkService`, `Hub`, `ApprovalActivity`, `Notifications`, `Biometric`, `MainActivity`, `Store`, `WizardActivity`, `ScanActivity`); no `Discovery.kt` ni `HostActivity.kt` a fondo | Casi completo |
+| 4.5 `phone-sim`, scripts, CI | `.github/workflows/ci.yml` y `release.yml` (permisos, secretos, acciones); de `phone-sim` y los scripts, solo lo que se ejecutó | Parcial |
 
 ## 4.1 Instalación y ayudantes
 
@@ -61,7 +61,17 @@ versión (`origin`, `Report`, `Notice`) llevan valores por defecto y no cambian 
   si la depuración USB está activa. Esto cubre lo que la hoja de ruta tenía como punto 7.1 (revisado el 2026-12-24).
 - Probado en emuladores con huella virtual: aprobar, rechazar, interrumpir, «No he sido yo» y dos solicitudes (ver
   [pruebas-reales.md](../pruebas-reales.md)).
-- Pendiente: lectura a fondo de `Updater.kt` (instalación de la APK que trae el PC), `Keys.kt` y `Link.kt`.
+
+| # | Gravedad | Hallazgo | Estado |
+| --- | --- | --- | --- |
+| K1 | Info | `Updater.chunk` comprueba el SHA-256 de la APK, pero ese valor lo anuncia el mismo PC que envía el fichero: solo detecta corrupción. La defensa real es que Android **solo instala una APK firmada con la misma clave** que la app instalada, y que el PC solo vincula móviles con la firma oficial (`apk.json`) | Aceptado; documentado |
+| K2 | Info | Los trozos se aceptan solo en orden, sin repetir ni pasar del tamaño anunciado (máximo 200 MB) y el último completa el tamaño exacto | Correcto |
+| K3 | Info | La clave de aprobar (`Keys.gen`) exige huella en cada firma (`setUserAuthenticationRequired`, `BIOMETRIC_STRONG`, parámetros con duración 0) y se invalida si se añade una huella nueva (`setInvalidatedByBiometricEnrollment`): hay que volver a vincular. En Android 10 usa la API antigua (validez -1: por operación) | Correcto; el aviso al usuario está en la app |
+| K4 | Info | `Link.PinnedTrust` acepta solo el certificado cuya huella SHA-256 venía en el QR (sin comprobar nombre ni emisor, a propósito) y rechaza clientes | Correcto |
+| W1 | Baja | El CI no ejecutaba `prueba-actualizador.sh` | ✅ añadido (`sudo scripts/prueba-actualizador.sh`) |
+
+**Qué está bien (CI):** todas las acciones fijadas por SHA (y un trabajo que lo comprueba), `cargo audit`, `clippy -D warnings`,
+permisos de solo lectura salvo el trabajo que publica, y los secretos de firma solo en el trabajo de Android.
 
 ## 4.5 `phone-sim`, scripts y CI
 
