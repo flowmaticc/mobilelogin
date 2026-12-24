@@ -8,47 +8,80 @@ Primera revisión: 2026-12-20, versión 0.2.1. Alcance: servicio del PC (`mobile
 
 Contra el servicio instalado en una máquina virtual, desde la red y como usuario local sin privilegios:
 
-| Prueba | Resultado en 0.2.0 | Tras las correcciones |
-| --- | --- | --- |
-| Datos aleatorios sin TLS | Rechazados, servicio estable | Igual |
-| JSON inválido por TLS | Conexión cerrada, servicio estable | Igual |
-| Línea de 1 MB | Conexión cortada (límite 64 KB), servicio estable | Igual |
-| Inicio de sesión con dispositivo falso | «dispositivo desconocido» | Igual |
-| 800 conexiones abiertas a la vez | Servicio estable, 18 MB de memoria | Igual |
-| 400 conexiones al socket de control | Servicio estable | Igual |
-| 1.500 conexiones (por encima del límite de descriptores) | **Fallo:** el bucle de aceptación giraba sin pausa y escribió ~36.000 líneas de registro en segundos | Corregido (ver abajo) |
-| Pruebas de extremo a extremo (12) | Correctas | Correctas |
+- **Datos aleatorios sin TLS**: Rechazados, servicio estable *(Tras las correcciones: Igual)*
+- **JSON inválido por TLS**: Conexión cerrada, servicio estable *(Tras las correcciones: Igual)*
+- **Línea de 1 MB**: Conexión cortada (límite 64 KB), servicio estable *(Tras las correcciones: Igual)*
+- **Inicio de sesión con dispositivo falso**: «dispositivo desconocido» *(Tras las correcciones: Igual)*
+- **800 conexiones abiertas a la vez**: Servicio estable, 18 MB de memoria *(Tras las correcciones: Igual)*
+- **400 conexiones al socket de control**: Servicio estable *(Tras las correcciones: Igual)*
+- **1.500 conexiones (por encima del límite de descriptores)**: **Fallo:** el bucle de aceptación giraba sin pausa y escribió ~36.000 líneas de registro en segundos *(Tras las correcciones: Corregido (ver abajo))*
+- **Pruebas de extremo a extremo (12)**: Correctas *(Tras las correcciones: Correctas)*
 
 ## Hallazgos y correcciones
 
-| # | Gravedad | Hallazgo | Corrección |
-| --- | --- | --- | --- |
-| 1 | Media | Con los descriptores agotados, el bucle de aceptación giraba al 100 % y llenaba el registro (DoS desde la red local) | Límite de conexiones simultáneas (128 móviles; control: ver ML-16), pausa de 200 ms ante errores de aceptación, registro limitado a 30 mensajes por minuto y `LimitNOFILE=4096` |
-| 2 | Media | La atestación comprobaba el nombre del paquete de la app, pero no su firma: una app falsa con el mismo nombre en un móvil auténtico podía vincularse | Las versiones publicadas incluyen en el paquete del PC la huella del certificado de firma de la APK; el PC rechaza al vincular apps firmadas con otra clave |
-| 3 | Media | El `versionCode` de la app salía del contador de ejecuciones de GitHub: si se reiniciaba, las actualizaciones dejarían de instalarse | `versionCode` derivado de la versión (1.2.3 → 10203) |
-| 4 | Baja | Las tablas de solicitudes, tokens y auditoría crecían sin límite | Limpieza cada 6 horas (solicitudes y tokens de más de 30 días, auditoría de más de un año o por encima de 50.000 entradas) |
-| 5 | Baja | Los nombres de usuario solo se buscaban en `/etc/passwd` (fallaba con LDAP/SSSD) | Búsqueda por NSS (`getpwnam_r` / `getpwuid_r`) |
-| 6 | Baja | Un nombre de dispositivo con caracteres de control o marcado (`<b>`, `&`) podía alterar la app de escritorio | Se rechazan caracteres de control y se escapa el texto en la interfaz |
-| 7 | Baja | Una descarga de actualización mayor de lo anunciado se seguía escribiendo | Se cancela si supera el tamaño anunciado (o 200 MB) |
-| 8 | Estabilidad | Con el servicio detenido, la app de escritorio solo lo indicaba | Botón «Arrancar» (pide la contraseña de administrador) que además explica la causa, por ejemplo un puerto ocupado |
+- **1**: Media
+  - *Hallazgo:* Con los descriptores agotados, el bucle de aceptación giraba al 100 % y llenaba el registro (DoS desde la red local)
+  - *Corrección:* Límite de conexiones simultáneas (128 móviles; control: ver ML-16), pausa de 200 ms ante errores de aceptación, registro limitado a 30 mensajes por minuto y `LimitNOFILE=4096`
+- **2**: Media
+  - *Hallazgo:* La atestación comprobaba el nombre del paquete de la app, pero no su firma: una app falsa con el mismo nombre en un móvil auténtico podía vincularse
+  - *Corrección:* Las versiones publicadas incluyen en el paquete del PC la huella del certificado de firma de la APK; el PC rechaza al vincular apps firmadas con otra clave
+- **3**: Media
+  - *Hallazgo:* El `versionCode` de la app salía del contador de ejecuciones de GitHub: si se reiniciaba, las actualizaciones dejarían de instalarse
+  - *Corrección:* `versionCode` derivado de la versión (1.2.3 → 10203)
+- **4**: Baja
+  - *Hallazgo:* Las tablas de solicitudes, tokens y auditoría crecían sin límite
+  - *Corrección:* Limpieza cada 6 horas (solicitudes y tokens de más de 30 días, auditoría de más de un año o por encima de 50.000 entradas)
+- **5**: Baja
+  - *Hallazgo:* Los nombres de usuario solo se buscaban en `/etc/passwd` (fallaba con LDAP/SSSD)
+  - *Corrección:* Búsqueda por NSS (`getpwnam_r` / `getpwuid_r`)
+- **6**: Baja
+  - *Hallazgo:* Un nombre de dispositivo con caracteres de control o marcado (`<b>`, `&`) podía alterar la app de escritorio
+  - *Corrección:* Se rechazan caracteres de control y se escapa el texto en la interfaz
+- **7**: Baja
+  - *Hallazgo:* Una descarga de actualización mayor de lo anunciado se seguía escribiendo
+  - *Corrección:* Se cancela si supera el tamaño anunciado (o 200 MB)
+- **8**: Estabilidad
+  - *Hallazgo:* Con el servicio detenido, la app de escritorio solo lo indicaba
+  - *Corrección:* Botón «Arrancar» (pide la contraseña de administrador) que además explica la causa, por ejemplo un puerto ocupado
 
 ## Revisión complementaria (0.2.7 y 0.2.8)
 
 Hallazgos de dos revisiones estáticas externas (ML-xx), comprobados contra el código antes de corregir nada.
 
-| # | Gravedad real | Hallazgo | Corrección | Prueba |
-| --- | --- | --- | --- | --- |
-| ML-16 / ML-04 | Media | 256 conexiones al socket de control sin enviar nada bloqueaban las peticiones de root (PAM). La contraseña seguía funcionando, pero no la aprobación con el móvil. | 5 s para la primera petición; cupo propio para root; cupo compartido con tope de 8 por usuario sin privilegios | Reproducido en la VM: con la 0.2.6, root sin respuesta; con la 0.2.7, root atendido y las conexiones ociosas cerradas a los 5 s |
-| ML-05 | Baja (había mitigación) | El nombre de paquete de la atestación se buscaba como bytes sueltos | Análisis DER de `AttestationApplicationId`: un solo paquete, nombre exacto y firma oficial | Tests unitarios; vinculación real con el Pixel 10 aceptada |
-| ML-17 | Baja | La app aplicaba el límite de 64 KiB después de leer la línea entera | Límite durante la lectura, UTF-8 estricto y 30 s de plazo hasta el latido | A7 contra un PC falso: 200 KiB → cortado al instante; mensaje a medias → cortado a los 30 s |
-| ML-18 | Baja | El QR quedaba gastado al pulsar «Cancelar» | Se marca como usado solo cuando el PC confirma la vinculación | A7: cancelar y volver a escanear funciona |
-| ML-02 | Media | CI con `contents: write` global y acciones por etiqueta | Solo lectura salvo el trabajo que publica; acciones fijadas por SHA, con comprobación en el CI y Dependabot | CI |
-| — | Alta (estabilidad) | En Android 14+ la app se cerraba en bucle si el PC no respondía (búsqueda mDNS con un ejecutor ya cerrado) | Seguimientos anulados al terminar y avisos tardíos descartados | Pixel 10: sin cierres con un PC inalcanzable |
-| — | Baja (uso) | Con una VPN en el móvil (p. ej., un bloqueador por DNS) la app no llegaba al PC y no decía por qué | Aviso en la app y en la notificación | Pixel 10 |
-| ML-01 / ML-12 | Alta | Paquete y `SHA256SUMS` del mismo origen: una cuenta de GitHub comprometida podía instalar código como root en todos los PC | Firma Ed25519 de `SHA256SUMS` con una clave fuera de GitHub; el actualizador y el instalador la exigen; publicación como borrador hasta firmar ([firma-actualizaciones.md](firma-actualizaciones.md)) | `scripts/prueba-firma.sh` (14 casos) |
-| ML-13 | Refuerzo | El módulo PAM no comprobaba quién atendía el socket | Exige que el servicio sea root (`SO_PEERCRED`) en la ruta del sistema | Compila sin avisos; pruebas de extremo a extremo |
-| F.3 | Baja | Un pánico con un mutex tomado dejaba inservible el servicio sin cerrarlo (37 `lock().unwrap()`) | Los bloqueos se recuperan tras un pánico | Tests |
-| — | Baja (uso) | Al vincular, cualquier error decía «comprueba la Wi-Fi»; el PC cortaba a los 30 s si se tardaba en poner la huella | Mensajes según la causa, aviso previo si no hay huella registrada y 90 s de plazo | — |
+- **ML-16 / ML-04**: Media
+  - *Hallazgo:* 256 conexiones al socket de control sin enviar nada bloqueaban las peticiones de root (PAM). La contraseña seguía funcionando, pero no la aprobación con el móvil.
+  - *Corrección:* 5 s para la primera petición; cupo propio para root; cupo compartido con tope de 8 por usuario sin privilegios
+  - *Prueba:* Reproducido en la VM: con la 0.2.6, root sin respuesta; con la 0.2.7, root atendido y las conexiones ociosas cerradas a los 5 s
+- **ML-05**: Baja (había mitigación)
+  - *Hallazgo:* El nombre de paquete de la atestación se buscaba como bytes sueltos
+  - *Corrección:* Análisis DER de `AttestationApplicationId`: un solo paquete, nombre exacto y firma oficial
+  - *Prueba:* Tests unitarios; vinculación real con el Pixel 10 aceptada
+- **ML-17**: Baja
+  - *Hallazgo:* La app aplicaba el límite de 64 KiB después de leer la línea entera
+  - *Corrección:* Límite durante la lectura, UTF-8 estricto y 30 s de plazo hasta el latido
+  - *Prueba:* A7 contra un PC falso: 200 KiB → cortado al instante; mensaje a medias → cortado a los 30 s
+- **ML-18**: Baja *(Hallazgo: El QR quedaba gastado al pulsar «Cancelar»; Prueba: A7: cancelar y volver a escanear funciona)*
+  - *Corrección:* Se marca como usado solo cuando el PC confirma la vinculación
+- **ML-02**: Media *(Prueba: CI)*
+  - *Hallazgo:* CI con `contents: write` global y acciones por etiqueta
+  - *Corrección:* Solo lectura salvo el trabajo que publica; acciones fijadas por SHA, con comprobación en el CI y Dependabot
+- **—**: Alta (estabilidad) *(Prueba: Pixel 10: sin cierres con un PC inalcanzable)*
+  - *Hallazgo:* En Android 14+ la app se cerraba en bucle si el PC no respondía (búsqueda mDNS con un ejecutor ya cerrado)
+  - *Corrección:* Seguimientos anulados al terminar y avisos tardíos descartados
+- **—**: Baja (uso) *(Corrección: Aviso en la app y en la notificación; Prueba: Pixel 10)*
+  - *Hallazgo:* Con una VPN en el móvil (p. ej., un bloqueador por DNS) la app no llegaba al PC y no decía por qué
+- **ML-01 / ML-12**: Alta *(Prueba: `scripts/prueba-firma.sh` (14 casos))*
+  - *Hallazgo:* Paquete y `SHA256SUMS` del mismo origen: una cuenta de GitHub comprometida podía instalar código como root en todos los PC
+  - *Corrección:* Firma Ed25519 de `SHA256SUMS` con una clave fuera de GitHub; el actualizador y el instalador la exigen; publicación como borrador hasta firmar ([firma-actualizaciones.md](firma-actualizaciones.md))
+- **ML-13**: Refuerzo
+  - *Hallazgo:* El módulo PAM no comprobaba quién atendía el socket
+  - *Corrección:* Exige que el servicio sea root (`SO_PEERCRED`) en la ruta del sistema
+  - *Prueba:* Compila sin avisos; pruebas de extremo a extremo
+- **F.3**: Baja *(Corrección: Los bloqueos se recuperan tras un pánico; Prueba: Tests)*
+  - *Hallazgo:* Un pánico con un mutex tomado dejaba inservible el servicio sin cerrarlo (37 `lock().unwrap()`)
+- **—**: Baja (uso)
+  - *Hallazgo:* Al vincular, cualquier error decía «comprueba la Wi-Fi»; el PC cortaba a los 30 s si se tardaba en poner la huella
+  - *Corrección:* Mensajes según la causa, aviso previo si no hay huella registrada y 90 s de plazo
 
 Revisado sin cambios: consultas SQL siempre con parámetros; validación coherente de nombres de usuario en PAM y en el servicio; mDNS solo sirve para descubrir, y la identidad la da el certificado fijado (ML-15). `cargo audit` no señala ningún aviso desde que se actualizaron las dependencias (p256 0.14, rusqlite 0.44).
 
@@ -56,24 +89,30 @@ Revisado sin cambios: consultas SQL siempre con parámetros; validación coheren
 
 Hallazgos de una tercera revisión estática (SEC-xxx), comprobados contra el código.
 
-| # | Hallazgo | Estado | Corrección |
-| --- | --- | --- | --- |
-| SEC-001 | Sin huella de firma en `apk.json`, la firma de la app no se comprobaba | Confirmado en 0.2.8 | `expected_signers()` falla cerrado (también con una huella mal escrita); solo el modo de pruebas lo permite |
-| SEC-002 | Solo se comprobaban las firmas de la cadena y la raíz | Confirmado | Emisores CA con `keyCertSign` y `pathLen`, y rechazo de extensiones críticas desconocidas. **No se exigen fechas**: las cadenas reales de móviles con claves de fábrica llevan la raíz de Google de 2016 e intermedios caducados el 24/05/2026, con los móviles en uso, y la clave de atestación del lote es `CA:FALSE` por diseño. Comprobado con 29 cadenas reales públicas |
-| SEC-003 | Lector DER propio permisivo | Confirmado (incluido un entero de 9 bytes que se truncaba en silencio) | DER canónico, enteros estrictos, tipos comprobados, campos repetidos y bytes sobrantes rechazados; fuzzing ligero y cadenas reales como regresión |
-| SEC-004 | La app no comprobaba el desplazamiento de cada trozo de la actualización (en la revisión de 0.2.7 se dijo por error que el protocolo no tenía desplazamientos) | Confirmado | Orden exacto, sin repetidos, tamaño exacto al terminar y ningún trozo después; el SHA-256 y la firma de Android se siguen exigiendo |
+- **SEC-001**: Sin huella de firma en `apk.json`, la firma de la app no se comprobaba *(Estado: Confirmado en 0.2.8)*
+  - *Corrección:* `expected_signers()` falla cerrado (también con una huella mal escrita); solo el modo de pruebas lo permite
+- **SEC-002**: Solo se comprobaban las firmas de la cadena y la raíz *(Estado: Confirmado)*
+  - *Corrección:* Emisores CA con `keyCertSign` y `pathLen`, y rechazo de extensiones críticas desconocidas. **No se exigen fechas**: las cadenas reales de móviles con claves de fábrica llevan la raíz de Google de 2016 e intermedios caducados el 24/05/2026, con los móviles en uso, y la clave de atestación del lote es `CA:FALSE` por diseño. Comprobado con 29 cadenas reales públicas
+- **SEC-003**: Lector DER propio permisivo
+  - *Estado:* Confirmado (incluido un entero de 9 bytes que se truncaba en silencio)
+  - *Corrección:* DER canónico, enteros estrictos, tipos comprobados, campos repetidos y bytes sobrantes rechazados; fuzzing ligero y cadenas reales como regresión
+- **SEC-004**: La app no comprobaba el desplazamiento de cada trozo de la actualización (en la revisión de 0.2.7 se dijo por error que el protocolo no tenía desplazamientos) *(Estado: Confirmado)*
+  - *Corrección:* Orden exacto, sin repetidos, tamaño exacto al terminar y ningún trozo después; el SHA-256 y la firma de Android se siguen exigiendo
 
 Revisado sin cambios: el secreto del QR tiene 256 bits, se guarda como hash, es de un solo uso y caduca; los retos de acceso se consumen con una transición atómica (`pending → approved → consumed`); la matriz de PAM (sudo, sudo -i, polkit, GDM, login) llega siempre a la contraseña sin móvil y con el servicio parado.
 
 ## Cambios de seguridad de 0.3.1
 
-| Tema | Antes | Ahora |
-| --- | --- | --- |
-| Contraseña sola | Siempre bastaba | Opcional «contraseña y móvil» en sudo, polkit y SSH ([modo-estricto.md](modo-estricto.md)); la pantalla de inicio y la consola quedan para recuperar el equipo |
-| Revocación de atestaciones | No se consultaba | Al vincular se consulta la lista de Google; sin Internet se usa la última guardada (7 días) o se anota que no se comprobó |
-| Redes públicas | El cortafuegos admitía cualquier red local | Opcional «redes de confianza»: fuera de ellas (identificadas por el router) el servicio no atiende al móvil |
-| SELinux (Fedora, RHEL, openSUSE) | sshd y la pantalla de inicio no podían hablar con el servicio | Política propia: el servicio en su dominio `mobilelogind_t` (sin cargar políticas ni cambiar a permisivo) y solo sshd, xdm, login, polkit y sudo pueden conectarse |
-| Pilas PAM de tipo Red Hat | — | En modo estricto, el `include` de system-auth pasa a `substack`: dentro de un include, su `sufficient pam_unix` daba el acceso por bueno sin evaluar el móvil |
+- **Contraseña sola**: Siempre bastaba
+  - *Ahora:* Opcional «contraseña y móvil» en sudo, polkit y SSH ([modo-estricto.md](modo-estricto.md)); la pantalla de inicio y la consola quedan para recuperar el equipo
+- **Revocación de atestaciones**: No se consultaba
+  - *Ahora:* Al vincular se consulta la lista de Google; sin Internet se usa la última guardada (7 días) o se anota que no se comprobó
+- **Redes públicas**: El cortafuegos admitía cualquier red local
+  - *Ahora:* Opcional «redes de confianza»: fuera de ellas (identificadas por el router) el servicio no atiende al móvil
+- **SELinux (Fedora, RHEL, openSUSE)**: sshd y la pantalla de inicio no podían hablar con el servicio
+  - *Ahora:* Política propia: el servicio en su dominio `mobilelogind_t` (sin cargar políticas ni cambiar a permisivo) y solo sshd, xdm, login, polkit y sudo pueden conectarse
+- **Pilas PAM de tipo Red Hat**
+  - *Ahora:* En modo estricto, el `include` de system-auth pasa a `substack`: dentro de un include, su `sufficient pam_unix` daba el acceso por bueno sin evaluar el móvil
 
 Probado en máquinas virtuales: Debian 13 servidor, Fedora 45 servidor con SELinux en modo enforcing y firewalld, y openSUSE Tumbleweed con SELinux. En todas: SSH real con contraseña en los tres modos, instalar, desinstalar y restauración exacta de los ficheros PAM.
 

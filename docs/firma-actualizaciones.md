@@ -10,11 +10,9 @@ La clave privada de firma **no está en GitHub**: está en un USB del mantenedor
 
 ## Claves
 
-| | Dónde |
-| --- | --- |
-| Privada | USB del mantenedor: `MobileLogin - clave de firma de actualizaciones (NO COMPARTIR).txt` (PEM con unas líneas de notas delante) |
-| Pública | `packaging/clave-actualizaciones.pem` en el repositorio, `/usr/share/mobilelogin/clave-actualizaciones.pem` en cada PC y copiada dentro de `install.sh` |
-| Huella SHA-256 de la pública | `11f2d674853496cbff2f399cfebbaab44e4ca62b1b6f34fe77449d58c40d4ab2` |
+- **Privada**: USB del mantenedor: `MobileLogin - clave de firma de actualizaciones (NO COMPARTIR).txt` (PEM con unas líneas de notas delante)
+- **Pública**: `packaging/clave-actualizaciones.pem` en el repositorio, `/usr/share/mobilelogin/clave-actualizaciones.pem` en cada PC y copiada dentro de `install.sh`
+- **Huella SHA-256 de la pública**: `11f2d674853496cbff2f399cfebbaab44e4ca62b1b6f34fe77449d58c40d4ab2`
 
 El actualizador usa la clave pública **del paquete ya instalado**, nunca una descargada junto a la actualización.
 

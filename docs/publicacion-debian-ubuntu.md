@@ -36,17 +36,23 @@ Llegar a 27.04 es muy poco realista; el objetivo razonable es Debian unstable y 
 
 ## 2. Bloqueos (sin resolverlos no se acepta)
 
-| # | Problema actual | Qué hay que hacer |
-| --- | --- | --- |
-| B1 | No hay paquete fuente Debian: `build-deb.sh` monta un binario con `dpkg-deb` **[comprobado]** | Crear `debian/` (`control`, `rules`, `changelog`, `copyright`, `source/format`, `watch`, `tests/`) con debhelper |
-| B2 | Se compila con crates descargados de crates.io **[comprobado]** | Compilar sin red **[Policy]**, con los crates empaquetados en Debian ([política del equipo Rust](https://rust-team.pages.debian.net/book/policy.html)) **[por confirmar]** |
-| B3 | `rusqlite` 0.44: Debian tiene 0.40.2 y Ubuntu 27.04, 0.29. `qrcode` 0.15: ambos 0.14.1. `base64` 0.22: Debian solo 0.23 **[comprobado]** | Adaptar el código a las versiones de Debian (`base64` 0.23, `rusqlite` 0.40, `qrcode` 0.14) o actualizar esos paquetes con el equipo Rust |
-| B4 | `mobilelogin-update` se actualiza solo desde GitHub **[comprobado]** | Quitarlo del paquete de la distro, junto con su temporizador, clave, botón «Buscar ahora» y dependencia de `curl` **[por confirmar]** |
-| B5 | El paquete puede llevar una APK ya compilada, y el PC la ofrece al móvil **[comprobado]** | Fuera del paquete: en Debian todo se compila desde el fuente. La app se distribuye aparte |
-| B6 | `postinst` y `prerm` cambian `/etc/pam.d/{gdm-password,sudo,sshd,polkit-1}`, que son de otros paquetes (vía `mobilelogin-gdm`) **[comprobado]** | Rediseñar: los scripts del paquete no deben tocar ficheros ajenos. La Policy dice que los scripts no deben alterar un conffile de ningún paquete **[Policy]**. Estudiar `pam-auth-update`, que no permite activar por servicio tal como ahora **[por confirmar]** |
-| B7 | `postinst` abre puertos en ufw/firewalld **[comprobado]** | No cambiar el cortafuegos al instalar; documentarlo o hacerlo solo a petición del usuario **[por confirmar]** |
-| B8 | `postinst` usa `systemctl` a mano **[comprobado]** | Usar `dh_installsystemd` |
-| B9 | `gradle-wrapper.jar` (binario sin fuente) en el repositorio **[comprobado]** | Excluirlo del tarball original (`Files-Excluded`, sufijo `+ds`) o no incluir `android/` **[por confirmar]** |
+- **B1**: No hay paquete fuente Debian: `build-deb.sh` monta un binario con `dpkg-deb` **[comprobado]**
+  - *Qué hay que hacer:* Crear `debian/` (`control`, `rules`, `changelog`, `copyright`, `source/format`, `watch`, `tests/`) con debhelper
+- **B2**: Se compila con crates descargados de crates.io **[comprobado]**
+  - *Qué hay que hacer:* Compilar sin red **[Policy]**, con los crates empaquetados en Debian ([política del equipo Rust](https://rust-team.pages.debian.net/book/policy.html)) **[por confirmar]**
+- **B3**: `rusqlite` 0.44: Debian tiene 0.40.2 y Ubuntu 27.04, 0.29. `qrcode` 0.15: ambos 0.14.1. `base64` 0.22: Debian solo 0.23 **[comprobado]**
+  - *Qué hay que hacer:* Adaptar el código a las versiones de Debian (`base64` 0.23, `rusqlite` 0.40, `qrcode` 0.14) o actualizar esos paquetes con el equipo Rust
+- **B4**: `mobilelogin-update` se actualiza solo desde GitHub **[comprobado]**
+  - *Qué hay que hacer:* Quitarlo del paquete de la distro, junto con su temporizador, clave, botón «Buscar ahora» y dependencia de `curl` **[por confirmar]**
+- **B5**: El paquete puede llevar una APK ya compilada, y el PC la ofrece al móvil **[comprobado]**
+  - *Qué hay que hacer:* Fuera del paquete: en Debian todo se compila desde el fuente. La app se distribuye aparte
+- **B6**: `postinst` y `prerm` cambian `/etc/pam.d/{gdm-password,sudo,sshd,polkit-1}`, que son de otros paquetes (vía `mobilelogin-gdm`) **[comprobado]**
+  - *Qué hay que hacer:* Rediseñar: los scripts del paquete no deben tocar ficheros ajenos. La Policy dice que los scripts no deben alterar un conffile de ningún paquete **[Policy]**. Estudiar `pam-auth-update`, que no permite activar por servicio tal como ahora **[por confirmar]**
+- **B7**: `postinst` abre puertos en ufw/firewalld **[comprobado]**
+  - *Qué hay que hacer:* No cambiar el cortafuegos al instalar; documentarlo o hacerlo solo a petición del usuario **[por confirmar]**
+- **B8**: `postinst` usa `systemctl` a mano **[comprobado]** *(Qué hay que hacer: Usar `dh_installsystemd`)*
+- **B9**: `gradle-wrapper.jar` (binario sin fuente) en el repositorio **[comprobado]**
+  - *Qué hay que hacer:* Excluirlo del tarball original (`Files-Excluded`, sufijo `+ds`) o no incluir `android/` **[por confirmar]**
 
 ## 3. Errores y avisos de `lintian` sobre el `.deb` actual [comprobado]
 
