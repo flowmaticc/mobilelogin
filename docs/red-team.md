@@ -7,10 +7,10 @@ el aislamiento entre usuarios y procesos, Android, las actualizaciones y el acce
 
 Son 75 pruebas en 7 áreas, propuestas por un revisor externo. Cada una indica cómo se comprueba:
 
-- ****A****: automatizada y reproducible: `scripts/red-team.sh` (RT-xx), `scripts/prueba-fase1.sh` (F-xx), `scripts/prueba-firma.sh`, tests de Rust
-- ****M****: comprobada a mano, en una VM o con un móvil real; el resultado está en [auditoria.md](auditoria.md)
-- ****D****: por diseño o revisión del código, sin prueba dinámica propia
-- ****P****: pendiente
+- **A**: automatizada y reproducible: `scripts/red-team.sh` (RT-xx), `scripts/prueba-fase1.sh` (F-xx), `scripts/prueba-firma.sh`, tests de Rust
+- **M**: comprobada a mano, en una VM o con un móvil real; el resultado está en [auditoria.md](auditoria.md)
+- **D**: por diseño o revisión del código, sin prueba dinámica propia
+- **P**: pendiente
 
 `red-team.sh` se ejecuta en una VM desechable, contra el servicio instalado y un usuario local sin
 privilegios. Última ejecución: 22/12/2026, Ubuntu 26.04, todo correcto.

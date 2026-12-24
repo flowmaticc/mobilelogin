@@ -48,7 +48,7 @@ Dónde cae cada punto abierto de aquí:
 
 ## 3. Mejoras de producto
 
-- **3.1**: ⬜ Detección inmediata del PC por el móvil: primero medir (Pixel 10 y A7) los 9 escenarios wifi/datos; después reintento con espera creciente, búsqueda al conectar a una wifi y última IP + mDNS en paralelo. **No empezado:** necesita medir con la APK nueva en los dos móviles reales (el emulador no reproduce wifi/datos) *(Origen: idea 5)*
+- **3.1**: 🔧 (2026-12-24: medida en un A7 real y mejorada la reconexión, ver `medidas-reconexion-a7.md`; faltan datos móviles, VPN, suspensión del PC y cambio de IP) Detección inmediata del PC por el móvil: primero medir (Pixel 10 y A7) los 9 escenarios wifi/datos; después reintento con espera creciente, búsqueda al conectar a una wifi y última IP + mDNS en paralelo. **No empezado:** necesita medir con la APK nueva en los dos móviles reales (el emulador no reproduce wifi/datos) *(Origen: idea 5)*
 - **3.2**: ✅ Implementada en `gui/mobilelogin-settings` (menú lateral, 7 páginas, tema Ubuntu, logo arriba a la izquierda). Falta probarla instalada, con el servicio y pkexec reales, y el interruptor de acciones desde el móvil (pide servicio). Rediseño de la app de escritorio: maqueta HTML con todos los menús → revisión → implementación (`gui/mobilelogin-settings`) *(Origen: idea 4)*
 - **3.1c**: ✅ Acciones desde el móvil y dos móviles a la vez probados en el Pixel y el A7 con la 0.3.2 *(Origen: pruebas con móviles)*
 - **3.1b**: ✅ App Android sin depender del reloj absoluto del PC, plazos monótonos en el demonio y aviso en el escritorio; falta probar la APK nueva en el móvil (ver `pruebas-deteccion-movil.md`) *(Origen: pruebas con el Pixel)*
@@ -92,7 +92,7 @@ Falta: todas las variantes con escritorio (GDM, KDE/Kubuntu).
 
 VM por distribución (Debian 13, Fedora con SELinux, Arch, Ubuntu Server, Kubuntu); política SELinux y
 AppArmor; repositorios firmados con GPG (APT y DNF); KDE y otros escritorios; móvil fuera de la red
-local; responder mDNS propio sin avahi; sistemas sin systemd (baja prioridad).
+local; ✅ responder mDNS propio sin avahi (hecho el 2026-12-24); sistemas sin systemd (baja prioridad).
 
 **Cómo se prueba (decidido el 2026-12-23).** Cada distribución, en una VM, **con escritorio y sin escritorio**
 (servidor): Debian 13, Ubuntu 26.04 (escritorio y Server), Fedora con SELinux, openSUSE, Arch y Kubuntu.
