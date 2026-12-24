@@ -47,12 +47,12 @@ class WizardActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             padForSystemBars(pad)
         }
-        dots = TextView(this).apply { textSize = 14f; alpha = 0.6f }
+        dots = TextView(this).apply { textSize = 14f; setTextColor(ML.MUTED) }
         title = TextView(this).apply { textSize = 28f; setTypeface(typeface, Typeface.BOLD); setPadding(0, pad, 0, pad / 2) }
-        body = TextView(this).apply { textSize = 17f; setLineSpacing(0f, 1.2f) }
+        body = TextView(this).apply { textSize = 17f; setLineSpacing(0f, 1.2f); setTextColor(ML.MUTED) }
         state = TextView(this).apply { textSize = 16f; setTypeface(typeface, Typeface.BOLD); setPadding(0, pad, 0, 0) }
-        primary = Button(this)
-        secondary = Button(this).apply { alpha = 0.8f }
+        primary = ML.primary(this, "") {}
+        secondary = ML.secondary(this, "") {}.apply { alpha = 0.9f }
         col.addView(dots)
         col.addView(title)
         col.addView(body)

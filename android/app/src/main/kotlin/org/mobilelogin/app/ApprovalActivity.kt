@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.view.Gravity
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -56,40 +57,50 @@ class ApprovalActivity : Activity() {
             col.postDelayed({ finish() }, 1500)
             return
         }
-        col.addView(TextView(this).apply {
-            text = "Solicitud de acceso"
-            textSize = 26f
-            setTypeface(typeface, Typeface.BOLD)
-        })
-        col.addView(TextView(this).apply {
-            text = "\nUsuario: ${p.challenge.user}\nEquipo: ${Store.alias(this@ApprovalActivity, p.hostId)?.let { al -> "$al (${p.hostName})" } ?: p.hostName}\nPara: ${Proto.serviceLabel(p.challenge.service)}\n" +
-                (p.origin?.let { "Desde: $it\n" } ?: "") +
-                if (Proto.isAdmin(p.challenge.service)) "Aprobarlo da permisos de administrador en el PC.\n" else ""
-            textSize = 18f
-        })
-        col.addView(TextView(this).apply {
-            text = p.code.chunked(3).joinToString(" ")
-            textSize = 44f
-            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-        })
-        col.addView(TextView(this).apply {
-            text = "\nComprueba que es el mismo código que ves en el PC."
-            textSize = 16f
-        })
-        // S3: si la solicitud no la iniciaste tú, la rechazas y se anota en el PC como «No he sido yo».
-        col.addView(android.widget.Button(this).apply {
-            text = "No he sido yo"
-            setOnClickListener {
-                cancel.cancel()
-                Hub.reply(this@ApprovalActivity, id, approve = false, notMe = true)
-                finish()
+        // Mismo aspecto que el programa de escritorio: tarjeta con el código grande y dos botones.
+        col.setBackgroundColor(ML.BG)
+        col.gravity = Gravity.CENTER_VERTICAL
+        val pcName = Store.alias(this, p.hostId)?.let { al -> "$al (${p.hostName})" } ?: p.hostName
+        col.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(ML.iconBox(this@ApprovalActivity, R.drawable.ml_phone, ML.ACCENT_TEXT, 48f))
+            addView(ML.text(this@ApprovalActivity, "Solicitud de acceso", 24f, ML.TEXT, true).apply { setPadding(ML.dp(this@ApprovalActivity, 14f), 0, 0, 0) })
+        }, ML.lp(this, 16f))
+        col.addView(ML.card(this).apply {
+            addView(ML.text(this@ApprovalActivity, "Código en pantalla", 12f, ML.MUTED))
+            addView(ML.text(this@ApprovalActivity, p.code.chunked(3).joinToString(" "), 44f, ML.ACCENT_TEXT, true).apply {
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                setPadding(0, ML.dp(this@ApprovalActivity, 4f), 0, ML.dp(this@ApprovalActivity, 4f))
+            })
+            addView(ML.text(this@ApprovalActivity, "Comprueba que es el mismo código que ves en el PC.", 14f, ML.MUTED))
+        }, ML.lp(this, 12f))
+        col.addView(ML.card(this).apply {
+            fun fila(k: String, v: String) {
+                addView(LinearLayout(this@ApprovalActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(ML.text(this@ApprovalActivity, k, 14f, ML.MUTED), LinearLayout.LayoutParams(ML.dp(this@ApprovalActivity, 84f), WRAP_CONTENT))
+                    addView(ML.text(this@ApprovalActivity, v, 15f, ML.TEXT, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                }, ML.lp(this@ApprovalActivity, 6f))
             }
-        })
+            fila("Usuario", p.challenge.user)
+            fila("Equipo", pcName)
+            fila("Para", Proto.serviceLabel(p.challenge.service))
+            p.origin?.let { fila("Desde", it) }
+        }, ML.lp(this, 12f))
+        if (Proto.isAdmin(p.challenge.service)) {
+            col.addView(ML.card(this, ML.WARN).apply {
+                addView(ML.text(this@ApprovalActivity, "Aprobarlo da permisos de administrador en el PC.", 14f))
+            }, ML.lp(this, 12f))
+        }
         // A3: si se interrumpió la huella, este botón la vuelve a pedir.
-        col.addView(android.widget.Button(this).apply {
-            text = "Usar la huella"
-            setOnClickListener { Hub.pending[id]?.let { ask(id, it) } }
-        })
+        col.addView(ML.primary(this, "Usar la huella") { Hub.pending[id]?.let { ask(id, it) } }, ML.lp(this, 8f))
+        // S3: si la solicitud no la iniciaste tú, la rechazas y se anota en el PC como «No he sido yo».
+        col.addView(ML.secondary(this, "No he sido yo") {
+            cancel.cancel()
+            Hub.reply(this@ApprovalActivity, id, approve = false, notMe = true)
+            finish()
+        }, ML.lp(this, 0f))
         // A2: se pide la huella cada vez que se crea la pantalla (también al girarla), no solo la primera.
         ask(id, p)
     }
