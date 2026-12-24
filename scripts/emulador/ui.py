@@ -2,7 +2,7 @@
 """Ayuda para manejar el emulador: ui.py texts | tap TEXTO | has TEXTO | wait TEXTO [seg]"""
 import re, subprocess, sys, time, os
 A = os.environ.get("ML_ANDROID_DIR", "/mnt/wd-red-1tb/MobileLogin-Android")
-ADB = [A + "/sdk/platform-tools/adb", "-s", "emulator-5554"]
+ADB = [A + "/sdk/platform-tools/adb", "-s", os.environ.get("ML_SERIAL", "emulator-5554")]   # ML_SERIAL: otro móvil (p. ej. por USB)
 def dump():
     subprocess.run(ADB + ["shell", "uiautomator", "dump", "/sdcard/u.xml"], capture_output=True)
     return subprocess.run(ADB + ["shell", "cat", "/sdcard/u.xml"], capture_output=True, text=True).stdout

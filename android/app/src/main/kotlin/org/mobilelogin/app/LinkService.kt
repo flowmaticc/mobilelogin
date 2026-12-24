@@ -175,6 +175,9 @@ class LinkService : Service() {
             try {
                 return Link.open(p.addr, p.port, p.tlsPin, lan)
             } catch (first: Exception) {
+                // «Conexión rechazada»: el PC está ahí pero su servicio no (se reinicia o acaba de caer). La dirección es buena,
+                // así que no se pierden 6 s buscando por mDNS en cada intento (medido en el A7: alargaba cada reintento).
+                if (first is java.net.ConnectException && first.message?.contains("ECONNREFUSED") == true) throw first
                 status("Buscando en la red local…")
                 val found = Discovery.find(this@LinkService, p.hostId, p.tlsPin) ?: throw first
                 if (found.first == p.addr && found.second == p.port) throw first
@@ -202,6 +205,7 @@ class LinkService : Service() {
                 }
                 try {
                     status("Conectando…")
+                    android.util.Log.d("MobileLogin", "[${p.hostName}] intento de conexión")
                     val l = open()
                     Hub.links[p.hostId] = l
                     val hello = l.read() ?: error("el PC cerró la conexión")
@@ -230,6 +234,7 @@ class LinkService : Service() {
                     l.startHeartbeat(120_000)
                     connected = true
                     status("Conectado")
+                    android.util.Log.d("MobileLogin", "[${p.hostName}] conectado")
                     // Actividad de este móvil en el PC, para el menú de ese PC.
                     l.send(JSONObject().put("type", "get_activity"))
                     while (running) {
@@ -285,6 +290,7 @@ class LinkService : Service() {
                     if (vpn && !vpnWarned) Hub.note(VPN_HINT, p.hostId)
                     vpnWarned = vpn
                     status(if (vpn) VPN_HINT else "Sin conexión · reintentando")
+                    android.util.Log.d("MobileLogin", "[${p.hostName}] sin conexión; espero ${wait.coerceAtMost(maxWaitMs())} ms (a la vista: ${Hub.visible > 0})")
                     try {
                         synchronized(wake) { wake.wait(wait.coerceAtMost(maxWaitMs())) }
                     } catch (_: InterruptedException) {
@@ -297,7 +303,7 @@ class LinkService : Service() {
                     // Los intentos se espacian (2, 4, 8… s) hasta un tope: 5 s con la app a la vista y
                     // 60 s en segundo plano. Un intento fallido cuesta muy poco con wifi, y si el PC
                     // se anuncia en la red el vigía mDNS despierta la conexión al momento.
-                    wait = (wait * 2).coerceAtMost(MAX_WAIT_BACKGROUND_MS)
+                    wait = nextWait(wait)
                 }
             }
             main.post { updateOngoing() }
@@ -379,8 +385,20 @@ class LinkService : Service() {
         /** Tope de la espera entre intentos con la app en segundo plano. */
         private const val MAX_WAIT_BACKGROUND_MS = 60_000L
 
+        /** Pasos de la espera entre intentos (ver [nextWait]); después, el tope. */
+        private val WAIT_STEPS_MS = longArrayOf(2_000, 3_000, 4_000, 6_000, 8_000, 12_000, 18_000, 27_000, 40_000)
+
         /** Tope con la app a la vista: el usuario está mirando y espera conexión. */
         private const val MAX_WAIT_FOREGROUND_MS = 5_000L
+
+        /**
+         * Espera entre intentos: 2, 3, 4, 6, 8, 12, 18, 27, 40 y 60 s. Antes se doblaba (2, 4, 8, 16, 32, 60): si el PC volvía
+         * un instante después de un intento fallido, el móvil tardaba hasta 126 s en volver a probar (medido en el A7).
+         * Con pasos más cortos al principio, una caída breve del PC se recupera en unos segundos, y un intento fallido
+         * contra la red local cuesta muy poco batería.
+         */
+        private fun nextWait(current: Long): Long =
+            WAIT_STEPS_MS.firstOrNull { it > current } ?: MAX_WAIT_BACKGROUND_MS
 
         private fun maxWaitMs(): Long = if (Hub.visible > 0) MAX_WAIT_FOREGROUND_MS else MAX_WAIT_BACKGROUND_MS
 
