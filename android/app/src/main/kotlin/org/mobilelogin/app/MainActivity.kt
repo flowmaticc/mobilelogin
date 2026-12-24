@@ -26,92 +26,89 @@ class MainActivity : Activity() {
     private lateinit var warning: LinearLayout
     private lateinit var summary: LinearLayout
     private lateinit var pending: LinearLayout
+    private lateinit var recent: LinearLayout
+    private lateinit var events: LinearLayout
     private lateinit var pages: Map<String, LinearLayout>
-    private val tabButtons = linkedMapOf<String, Button>()
+    private lateinit var subtitle: TextView
+    private val tabs = linkedMapOf<String, Pair<android.view.View, TextView>>()
     private var currentPage = "resumen"
-    private lateinit var log: TextView
     private var pad = 0
     private val listener: () -> Unit = { render() }
+
+    private val titles = mapOf(
+        "resumen" to "Resumen",
+        "pcs" to "Tus equipos",
+        "actividad" to "Actividad",
+        "ajustes" to "Ajustes",
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Notifications.ensureChannels(this)
-        pad = (16 * resources.displayMetrics.density).toInt()
-        // Cuatro secciones con barra inferior: Resumen, Mis PC, Actividad y Ajustes.
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            padForSystemBars(pad)
-        }
-        root.addView(TextView(this).apply {
-            text = "MobileLogin"
-            textSize = 28f
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, 0, 0, pad / 2)
+        pad = ML.dp(this, 16f)
+        // Aspecto del programa de escritorio: cabecera con el logo, cuatro secciones y barra inferior con iconos.
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(ML.BG) }
+        subtitle = ML.text(this, "", 12f, ML.MUTED)
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setBackgroundColor(ML.HEADER)
+            setPadding(pad, pad, pad, pad)
+            addView(android.widget.ImageView(this@MainActivity).apply { setImageResource(R.mipmap.ic_launcher) },
+                LinearLayout.LayoutParams(ML.dp(this@MainActivity, 40f), ML.dp(this@MainActivity, 40f)).apply { marginEnd = ML.dp(this@MainActivity, 12f) })
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(ML.text(this@MainActivity, "MobileLogin", 18f, ML.TEXT, true))
+                addView(subtitle)
+            })
         })
+        root.addView(android.view.View(this).apply { setBackgroundColor(ML.BORDER) }, LinearLayout.LayoutParams(MATCH_PARENT, 1))
+
         summary = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         warning = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         pending = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        recent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        log = TextView(this).apply {
-            textSize = 12f
-            typeface = Typeface.MONOSPACE
-        }
-        val pcsPage = section(
-            list,
-            Button(this).apply {
-                text = "Vincular un PC"
-                setOnClickListener { scan() }
-            },
-        )
+        events = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         pages = linkedMapOf(
-            "resumen" to section(summary, pending, warning),
-            "pcs" to pcsPage,
-            "actividad" to section(
-                TextView(this).apply {
-                    text = "Lo último que ha pasado en este móvil"
-                    textSize = 15f
-                    alpha = 0.7f
-                    setPadding(0, 0, 0, pad / 2)
-                },
-                log,
-            ),
-            "ajustes" to section(
-                Button(this).apply {
-                    text = "Buscar actualización en GitHub"
-                    setOnClickListener { checkGithub(this) }
-                },
-                Button(this).apply {
-                    text = "Revisar permisos y ajustes"
-                    setOnClickListener {
-                        startActivity(Intent(this@MainActivity, WizardActivity::class.java)
-                            .putExtra(WizardActivity.EXTRA_START, "BIOMETRIC"))
-                    }
-                },
-                TextView(this).apply {
-                    text = "\nVersión ${Updater.versionName(this@MainActivity)}\nLa versión nueva la trae el PC, o se baja de GitHub " +
-                        "con la firma del proyecto comprobada."
-                    textSize = 13f
-                    alpha = 0.7f
-                },
-            ),
+            "resumen" to section(summary, pending, recent, warning),
+            "pcs" to section(list, ML.primary(this, "Vincular un PC") { scan() }.also { it.tag = "vincular" }),
+            "actividad" to section(events),
+            "ajustes" to settingsPage(),
         )
         val host = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
             pages.values.forEach { addView(it) }
         }
-        root.addView(ScrollView(this).apply { addView(host); Security.protect(this) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("resumen" to "Resumen", "pcs" to "Mis PC", "actividad" to "Actividad", "ajustes" to "Ajustes").forEach { (key, label) ->
-            val b = Button(this).apply {
-                text = label
-                isAllCaps = false
-                textSize = 13f
+        root.addView(android.widget.ScrollView(this).apply { addView(host); Security.protect(this) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        root.addView(android.view.View(this).apply { setBackgroundColor(ML.BORDER) }, LinearLayout.LayoutParams(MATCH_PARENT, 1))
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(ML.HEADER) }
+        listOf(
+            Triple("resumen", "Resumen", R.drawable.ml_home),
+            Triple("pcs", "Mis PC", R.drawable.ml_pc),
+            Triple("actividad", "Actividad", R.drawable.ml_list),
+            Triple("ajustes", "Ajustes", R.drawable.ml_sliders),
+        ).forEach { (key, label, icon) ->
+            val line = android.view.View(this).apply { setBackgroundColor(0) }
+            val img = android.widget.ImageView(this).apply { setImageResource(icon) }
+            val txt = ML.text(this, label, 11f, ML.MUTED, true).apply { gravity = android.view.Gravity.CENTER }
+            val tab = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                isClickable = true
                 setOnClickListener { showPage(key) }
+                addView(line, LinearLayout.LayoutParams(MATCH_PARENT, ML.dp(this@MainActivity, 3f)))
+                addView(img, LinearLayout.LayoutParams(ML.dp(this@MainActivity, 24f), ML.dp(this@MainActivity, 24f)).apply { topMargin = ML.dp(this@MainActivity, 8f) })
+                addView(txt, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { bottomMargin = ML.dp(this@MainActivity, 8f); topMargin = ML.dp(this@MainActivity, 2f) })
             }
-            tabButtons[key] = b
-            bar.addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            tabs[key] = Pair(line, txt)
+            tab.tag = img
+            bar.addView(tab, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }
         root.addView(bar)
+        // Margen de las barras del sistema solo alrededor del conjunto (el contenido ya tiene el suyo).
+        root.padForSystemBars(0)
         setContentView(root.also { Security.protect(it) })
         showPage(savedInstanceState?.getString("page") ?: "resumen")
 
@@ -123,16 +120,58 @@ class MainActivity : Activity() {
         LinkService.sync(this)
     }
 
+    /** Sección «Ajustes»: permisos, qué hacer si no conecta y la actualización. */
+    private fun settingsPage(): LinearLayout {
+        val ok = !WizardActivity.missing(this)
+        val avisos = ML.row(
+            this, R.drawable.ml_shield, if (ok) ML.OK else ML.WARN, "Avisos de acceso y huella",
+            if (ok) "Permisos listos para recibir solicitudes." else "Falta algún permiso para recibir los avisos.",
+            ML.chip(this, if (ok) "Listo" else "Revisar", if (ok) "ok" else "warn"),
+        ).apply {
+            isClickable = true
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, WizardActivity::class.java).putExtra(WizardActivity.EXTRA_START, "BIOMETRIC"))
+            }
+        }
+        val noConecta = ML.card(this).apply {
+            addView(ML.text(this@MainActivity, "1. El móvil y el PC, en la misma red Wi-Fi.\n2. Sin una VPN activa en el móvil.\n3. El servicio de MobileLogin en marcha en el PC.", 13f, ML.MUTED))
+        }
+        val update = ML.card(this).apply {
+            addView(ML.text(this@MainActivity, "Versión ${Updater.versionName(this@MainActivity)}", 16f, ML.TEXT, true))
+            addView(ML.text(this@MainActivity, "Primero se la pide a tu PC. Si no responde, se baja de GitHub solo cuando tú lo pulsas, con la firma del proyecto comprobada.", 13f, ML.MUTED).apply { setPadding(0, ML.dp(this@MainActivity, 4f), 0, ML.dp(this@MainActivity, 10f)) })
+            addView(ML.secondary(this@MainActivity, "Buscar actualización en GitHub") { }.also { b -> b.setOnClickListener { checkGithub(b) } })
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ML.section(this@MainActivity, "Para recibir avisos"))
+            addView(avisos, ML.lp(this@MainActivity))
+            addView(ML.section(this@MainActivity, "Si no conecta"))
+            addView(noConecta, ML.lp(this@MainActivity))
+            addView(ML.section(this@MainActivity, "Actualización"))
+            addView(update, ML.lp(this@MainActivity))
+        }.let { inner -> section(inner) }
+    }
+
     private fun section(vararg views: android.view.View) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         visibility = android.view.View.GONE
-        views.forEach { addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+        views.forEach { addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (it.tag == "vincular") topMargin = ML.dp(this@MainActivity, 4f) }) }
     }
 
     private fun showPage(key: String) {
         currentPage = key
         pages.forEach { (k, v) -> v.visibility = if (k == key) android.view.View.VISIBLE else android.view.View.GONE }
-        tabButtons.forEach { (k, b) -> b.alpha = if (k == key) 1f else 0.55f }
+        tabs.forEach { (k, t) ->
+            val on = k == key
+            t.first.setBackgroundColor(if (on) ML.ACCENT else 0)
+            t.second.setTextColor(if (on) ML.ACCENT_TEXT else ML.MUTED)
+            ((t.first.parent as android.view.View).tag as? android.widget.ImageView)
+                ?.imageTintList = android.content.res.ColorStateList.valueOf(if (on) ML.ACCENT_TEXT else ML.MUTED)
+        }
+        subtitle.text = when (key) {
+            "resumen" -> "Inicio de sesión con el móvil"
+            else -> titles[key] ?: ""
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -174,140 +213,161 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- interfaz
 
-    private fun card(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(pad, pad, pad, pad / 2)
-        background = GradientDrawable().apply {
-            cornerRadius = pad.toFloat()
-            setColor(0x22888888)
-        }
-    }
-
     private fun render() {
         warning.removeAllViews()
-        if (WizardActivity.missing(this)) {
-            warning.addView(card().apply {
-                addView(TextView(this@MainActivity).apply {
-                    text = "Falta configurar algo para recibir los avisos."
-                    textSize = 15f
-                })
-                addView(Button(this@MainActivity).apply {
-                    text = "Revisar"
-                    setOnClickListener {
-                        startActivity(Intent(this@MainActivity, WizardActivity::class.java)
-                            .putExtra(WizardActivity.EXTRA_START, "BIOMETRIC"))
-                    }
-                })
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad })
-        }
-
-        if (Security.adbEnabled(this)) {
-            warning.addView(card().apply {
-                addView(TextView(this@MainActivity).apply {
-                    text = "La depuración USB está activada. Con un cable y el móvil desbloqueado se podría manejar esta app " +
-                        "(no aprobar nada: eso exige tu huella). Si no la usas, desactívala en Ajustes › Opciones de desarrollador."
-                    textSize = 14f
-                })
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad })
-        }
-
-        Updater.offer?.let { o ->
-            warning.addView(card().apply {
-                addView(TextView(this@MainActivity).apply {
-                    text = "Hay una versión nueva (${o.versionName}). Tu PC «${o.hostName}» la trae."
-                    textSize = 15f
-                })
-                addView(Button(this@MainActivity).apply {
-                    text = "Actualizar"
-                    setOnClickListener { startActivity(Intent(this@MainActivity, UpdateActivity::class.java)) }
-                })
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad })
-        }
-
         list.removeAllViews()
         pending.removeAllViews()
+        recent.removeAllViews()
+        events.removeAllViews()
         renderSummary()
+
         // «Por aprobar»: solicitudes que esperan tu respuesta ahora mismo (también si la pantalla se cerró).
         val waiting = Hub.pending.entries.sortedBy { it.value.deadline }
         if (waiting.isNotEmpty()) {
-            pending.addView(TextView(this).apply {
-                text = "Por aprobar"
-                textSize = 14f
-                alpha = 0.7f
-                setPadding(0, 0, 0, pad / 2)
-            })
+            pending.addView(ML.section(this, "Por aprobar"))
             for ((id, w) in waiting) {
                 val pc = Store.get(this, w.hostId)
                 val name = pc?.let { Store.label(this, it) } ?: w.hostName
-                pending.addView(card().apply {
-                    addView(TextView(this@MainActivity).apply {
-                        text = "Código ${w.code}"
-                        textSize = 19f
-                        setTypeface(typeface, Typeface.BOLD)
+                pending.addView(ML.card(this, ML.ACCENT).apply {
+                    addView(ML.text(this@MainActivity, "Código ${w.code}", 20f, ML.TEXT, true))
+                    addView(ML.text(this@MainActivity, "${w.challenge.user} en $name · ${Proto.serviceLabel(w.challenge.service)}" +
+                        (w.origin?.let { " · desde $it" } ?: ""), 13f, ML.MUTED).apply { setPadding(0, ML.dp(this@MainActivity, 2f), 0, ML.dp(this@MainActivity, 10f)) })
+                    addView(ML.primary(this@MainActivity, "Revisar y aprobar") {
+                        startActivity(Notifications.approvalIntent(this@MainActivity, id))
                     })
-                    addView(TextView(this@MainActivity).apply {
-                        text = "${w.challenge.user} en $name · ${Proto.serviceLabel(w.challenge.service)}" +
-                            (w.origin?.let { " · desde $it" } ?: "")
-                        textSize = 14f
-                    })
-                    addView(Button(this@MainActivity).apply {
-                        text = "Revisar y aprobar"
-                        setOnClickListener { startActivity(Notifications.approvalIntent(this@MainActivity, id)) }
-                    })
-                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad / 2 })
+                }, ML.lp(this))
             }
         }
+
+        // Avisos (no bloquean): permisos, depuración USB, versión nueva.
+        if (WizardActivity.missing(this)) {
+            warning.addView(ML.card(this, ML.WARN).apply {
+                addView(ML.text(this@MainActivity, "Falta configurar algo para recibir los avisos.", 14f))
+                addView(ML.secondary(this@MainActivity, "Revisar") {
+                    startActivity(Intent(this@MainActivity, WizardActivity::class.java).putExtra(WizardActivity.EXTRA_START, "BIOMETRIC"))
+                }, ML.lp(this@MainActivity, 0f).apply { topMargin = ML.dp(this@MainActivity, 8f) })
+            }, ML.lp(this))
+        }
+        if (Security.adbEnabled(this)) {
+            warning.addView(ML.card(this, ML.WARN).apply {
+                addView(ML.text(this@MainActivity, "La depuración USB está activada. Con un cable y el móvil desbloqueado se podría manejar esta app " +
+                    "(no aprobar nada: eso exige tu huella). Si no la usas, desactívala en Ajustes › Opciones de desarrollador.", 13f, ML.TEXT))
+            }, ML.lp(this))
+        }
+        Updater.offer?.let { o ->
+            warning.addView(ML.card(this).apply {
+                addView(ML.text(this@MainActivity, "Hay una versión nueva (${o.versionName}). Tu PC «${o.hostName}» la trae.", 14f))
+                addView(ML.primary(this@MainActivity, "Actualizar") {
+                    startActivity(Intent(this@MainActivity, UpdateActivity::class.java))
+                }, ML.lp(this@MainActivity, 0f).apply { topMargin = ML.dp(this@MainActivity, 8f) })
+            }, ML.lp(this))
+        }
+
+        // «Mis PC»
         val pcs = Store.all(this)
         if (pcs.isEmpty()) {
-            list.addView(TextView(this).apply {
-                text = "Todavía no has vinculado ningún PC. En tu PC abre «Inicio de sesión con el móvil», pulsa «Añadir móvil» y escanea el código."
-                textSize = 16f
-                setPadding(0, pad / 2, 0, pad / 2)
-            })
+            list.addView(ML.text(this, "Todavía no has vinculado ningún PC. En tu PC abre «Inicio de sesión con el móvil», pulsa «Añadir móvil» y escanea el código.",
+                14f, ML.MUTED).apply { setPadding(0, 0, 0, pad) })
         }
         for (p in pcs) {
             val on = Hub.links.containsKey(p.hostId)
-            list.addView(card().apply {
-                addView(TextView(this@MainActivity).apply {
-                    text = "${Store.label(this@MainActivity, p)}  ›"
-                    textSize = 19f
-                    setTypeface(typeface, Typeface.BOLD)
-                })
-                // Con alias, el nombre real del equipo queda debajo (no se puede editar).
-                if (Store.alias(this@MainActivity, p.hostId) != null) {
-                    addView(TextView(this@MainActivity).apply {
-                        text = p.hostName
-                        textSize = 12f
-                        alpha = 0.6f
-                    })
-                }
-                addView(TextView(this@MainActivity).apply {
-                    text = "${if (on) "●" else "○"}  Usuario ${p.user} · ${Hub.statuses[p.hostId] ?: "Esperando"}"
-                    setTextColor(if (on) 0xFF2E7D32.toInt() else 0xFFC62828.toInt())
-                    textSize = 14f
-                })
-                // Sin conexión: qué mirar y un botón para reintentar ya.
-                if (!on) {
-                    addView(TextView(this@MainActivity).apply {
-                        text = "Comprueba que el móvil está en la misma Wi-Fi que el PC, que no hay una VPN activa y que el " +
-                            "servicio del PC está en marcha."
-                        textSize = 12f
-                        alpha = 0.7f
-                        setPadding(0, pad / 4, 0, 0)
-                    })
-                    addView(Button(this@MainActivity).apply {
-                        text = "Reintentar"
-                        setOnClickListener { Hub.retryNow?.invoke() ?: LinkService.sync(this@MainActivity) }
-                    })
-                }
+            val estado = Hub.statuses[p.hostId] ?: "Esperando"
+            val sub = buildString {
+                if (Store.alias(this@MainActivity, p.hostId) != null) append(p.hostName).append(" · ")
+                append("Usuario ").append(p.user)
+            }
+            val card = ML.row(this, R.drawable.ml_pc, if (on) ML.OK else ML.ACCENT_TEXT, Store.label(this, p), sub,
+                ML.chip(this, if (on) "Conectado" else "Sin conexión", if (on) "ok" else "bad")).apply {
                 // Cada PC tiene su menú: actividad, acciones y quitar (todo con huella).
                 isClickable = true
                 setOnClickListener { HostActivity.open(this@MainActivity, p.hostId) }
                 // Mantener pulsado: ponerle un alias (solo en este móvil).
                 setOnLongClickListener { editAlias(p); true }
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad / 2 })
+            }
+            list.addView(card, ML.lp(this, if (on) 10f else 4f))
+            if (!on) {
+                // Sin conexión: el estado y qué mirar, y un botón para reintentar ya.
+                list.addView(ML.card(this).apply {
+                    addView(ML.text(this@MainActivity, estado, 13f, ML.TEXT, true))
+                    addView(ML.text(this@MainActivity, "Comprueba que el móvil está en la misma Wi-Fi que el PC, que no hay una VPN activa y que el servicio del PC está en marcha.", 12f, ML.MUTED)
+                        .apply { setPadding(0, ML.dp(this@MainActivity, 2f), 0, ML.dp(this@MainActivity, 8f)) })
+                    addView(ML.secondary(this@MainActivity, "Reintentar") { Hub.retryNow?.invoke() ?: LinkService.sync(this@MainActivity) })
+                }, ML.lp(this))
+            }
         }
-        log.text = Hub.log().ifEmpty { "Sin actividad." }
+
+        // Actividad: el registro del móvil como filas con un punto de color.
+        val lines = Hub.log().lines().filter { it.isNotBlank() }
+        fun rowFor(line: String): android.view.View {
+            val time = line.take(8)
+            val msg = line.drop(8).trim()
+            val color = when {
+                Regex("rechaz|No he sido yo|Sin conexión|No se pudo|ignorada|caduc", RegexOption.IGNORE_CASE).containsMatchIn(msg) -> ML.BAD
+                Regex("aprob|aceptó|Conectado|vinculad|actualizada", RegexOption.IGNORE_CASE).containsMatchIn(msg) -> ML.OK
+                else -> ML.MUTED
+            }
+            return ML.card(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(ML.dot(this@MainActivity, color))
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(ML.text(this@MainActivity, msg, 14f, ML.TEXT))
+                    addView(ML.text(this@MainActivity, time, 12f, ML.MUTED))
+                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            }
+        }
+        if (lines.isEmpty()) {
+            events.addView(ML.text(this, "Sin actividad todavía.", 14f, ML.MUTED))
+            recent.addView(ML.section(this, "Actividad reciente"))
+            recent.addView(ML.text(this, "Sin actividad todavía.", 14f, ML.MUTED), ML.lp(this, 12f))
+        } else {
+            recent.addView(ML.section(this, "Actividad reciente"))
+            lines.take(3).forEach { recent.addView(rowFor(it), ML.lp(this, 8f)) }
+            lines.forEach { events.addView(rowFor(it), ML.lp(this, 8f)) }
+        }
+    }
+
+    /** Tarjeta de estado de la sección «Resumen»: cuántos PC están conectados, qué falta y tres cifras. */
+    private fun renderSummary() {
+        summary.removeAllViews()
+        val pcs = Store.all(this)
+        val on = pcs.count { Hub.links.containsKey(it.hostId) }
+        val (titulo, texto, color) = when {
+            pcs.isEmpty() -> Triple("Falta vincular un PC", "En tu PC abre «Inicio de sesión con el móvil», pulsa «Añadir móvil» y escanea el código.", ML.BAD)
+            on > 0 -> Triple("Conectado a $on de ${pcs.size} PC", "Los accesos te llegarán aquí para aprobarlos con la huella.", ML.OK)
+            else -> Triple("Sin conexión con ningún PC", "Comprueba que estás en la misma Wi-Fi que el PC y que su servicio está en marcha.", ML.BAD)
+        }
+        summary.addView(ML.card(this, color).apply {
+            addView(ML.text(this@MainActivity, titulo, 19f, color, true))
+            addView(ML.text(this@MainActivity, texto, 13f, ML.TEXT).apply { setPadding(0, ML.dp(this@MainActivity, 2f), 0, 0) })
+            if (pcs.isEmpty()) {
+                addView(ML.primary(this@MainActivity, "Vincular un PC") { scan() }, ML.lp(this@MainActivity, 0f).apply { topMargin = ML.dp(this@MainActivity, 10f) })
+            } else if (on == 0) {
+                addView(ML.secondary(this@MainActivity, "Reintentar") { Hub.retryNow?.invoke() ?: LinkService.sync(this@MainActivity) },
+                    ML.lp(this@MainActivity, 0f).apply { topMargin = ML.dp(this@MainActivity, 10f) })
+            }
+        }, ML.lp(this))
+        fun stat(label: String, value: String, c: Int = ML.TEXT) = ML.card(this).apply {
+            setPadding(ML.dp(this@MainActivity, 12f), ML.dp(this@MainActivity, 10f), ML.dp(this@MainActivity, 12f), ML.dp(this@MainActivity, 10f))
+            addView(ML.text(this@MainActivity, label, 12f, ML.MUTED))
+            addView(ML.text(this@MainActivity, value, 20f, c, true))
+        }
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        val wifi = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        val red = when {
+            wifi -> "Wi-Fi"
+            caps == null -> "Sin red"
+            else -> "Datos"
+        }
+        summary.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val m = ML.dp(this@MainActivity, 4f)
+            addView(stat("PC conectados", "$on de ${pcs.size}", if (on > 0) ML.OK else ML.TEXT), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = m })
+            addView(stat("Por aprobar", "${Hub.pending.size}", if (Hub.pending.isNotEmpty()) ML.ACCENT_TEXT else ML.TEXT), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = m; marginEnd = m })
+            addView(stat("Red", red, if (wifi) ML.TEXT else ML.WARN), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = m })
+        }, ML.lp(this))
     }
 
     /** Actualización desde GitHub (cuando el PC no se la puede dar): busca, enseña el tamaño y pide confirmar. */
@@ -343,41 +403,6 @@ class MainActivity : Activity() {
                     .showProtected()
             }
         }.start()
-    }
-
-    /** Tarjeta de la sección «Resumen»: cuántos PC están conectados y qué falta. */
-    private fun renderSummary() {
-        summary.removeAllViews()
-        val pcs = Store.all(this)
-        val on = pcs.count { Hub.links.containsKey(it.hostId) }
-        val (titulo, texto, color) = when {
-            pcs.isEmpty() -> Triple("Falta vincular un PC", "En tu PC abre «Inicio de sesión con el móvil», pulsa «Añadir móvil» y escanea el código.", 0xFFC62828.toInt())
-            on > 0 -> Triple("Conectado a $on de ${pcs.size} PC", "Los accesos te llegarán aquí para aprobarlos con la huella.", 0xFF2E7D32.toInt())
-            else -> Triple("Sin conexión con ningún PC", "Comprueba que estás en la misma Wi-Fi que el PC y que su servicio está en marcha.", 0xFFC62828.toInt())
-        }
-        summary.addView(card().apply {
-            addView(TextView(this@MainActivity).apply {
-                text = titulo
-                textSize = 19f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(color)
-            })
-            addView(TextView(this@MainActivity).apply {
-                this.text = texto
-                textSize = 14f
-            })
-            if (pcs.isEmpty()) {
-                addView(Button(this@MainActivity).apply {
-                    text = "Vincular un PC"
-                    setOnClickListener { scan() }
-                })
-            } else if (on == 0) {
-                addView(Button(this@MainActivity).apply {
-                    text = "Reintentar"
-                    setOnClickListener { Hub.retryNow?.invoke() ?: LinkService.sync(this@MainActivity) }
-                })
-            }
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = pad })
     }
 
     private fun editAlias(p: Pairing) {

@@ -25,7 +25,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="MobileLogin"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+        android:theme="@style/MLTheme"
         android:usesCleartextTraffic="false">
 
         <activity

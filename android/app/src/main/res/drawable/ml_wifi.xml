@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icono de trazo (como los de la app de escritorio); el color lo pone quien lo usa. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M2,9c5.500,-5 14.500,-5 20,0 M5,12.500c4,-3.500 10,-3.500 14,0 M8.500,16c2,-1.500 5,-1.500 7,0 M12,19.500v0.1" android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+</vector>

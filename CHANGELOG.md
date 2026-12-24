@@ -4,7 +4,14 @@ Cada versión publicada lleva aquí lo que cambió y lo que se corrigió. Estas 
 descripción de cada versión en «Releases» (`scripts/notas-version.sh vX.Y.Z`). Al preparar una versión
 nueva, se añade su sección **antes** de firmarla y publicarla.
 
-## v0.3.4
+## v0.3.5
+
+(La 0.3.4 no llegó a publicarse: esta versión incluye todo lo suyo y además lo siguiente.)
+
+**Novedades**
+- **La app del móvil tiene ahora el mismo diseño que el programa de escritorio:** gris cálido y naranja, tarjetas con borde fino, iconos de trazo, píldoras de estado (Conectado / Sin conexión), cabecera con el logo y barra inferior con iconos. Afecta a Resumen, Mis PC, Actividad, Ajustes, la pantalla de aprobar (código grande y datos de la solicitud en tarjetas) y los diálogos.
+- Resumen: tarjeta de estado y tres cifras (PC conectados, por aprobar, red).
+
 
 **Corregido**
 - **La app rechazaba sola** una solicitud cuando la huella se interrumpía (pantalla apagada, tiempo, tocar fuera): el PC mostraba «Acceso rechazado en el móvil» sin que tocaras nada. Ahora solo rechaza el botón «Rechazar»; la solicitud sigue pendiente y hay un botón «Usar la huella».
