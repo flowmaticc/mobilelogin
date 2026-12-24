@@ -4,7 +4,7 @@ Cada versión publicada lleva aquí lo que cambió y lo que se corrigió. Estas 
 descripción de cada versión en «Releases» (`scripts/notas-version.sh vX.Y.Z`). Al preparar una versión
 nueva, se añade su sección **antes** de firmarla y publicarla.
 
-## Próxima versión (sin publicar)
+## v0.3.4
 
 **Corregido**
 - **La app rechazaba sola** una solicitud cuando la huella se interrumpía (pantalla apagada, tiempo, tocar fuera): el PC mostraba «Acceso rechazado en el móvil» sin que tocaras nada. Ahora solo rechaza el botón «Rechazar»; la solicitud sigue pendiente y hay un botón «Usar la huella».
