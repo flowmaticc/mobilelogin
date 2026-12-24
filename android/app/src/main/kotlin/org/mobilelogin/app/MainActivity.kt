@@ -138,8 +138,8 @@ class MainActivity : Activity() {
         }
         val update = ML.card(this).apply {
             addView(ML.text(this@MainActivity, "Versión ${Updater.versionName(this@MainActivity)}", 16f, ML.TEXT, true))
-            addView(ML.text(this@MainActivity, "Primero se la pide a tu PC. Si no responde, se baja de GitHub solo cuando tú lo pulsas, con la firma del proyecto comprobada.", 13f, ML.MUTED).apply { setPadding(0, ML.dp(this@MainActivity, 4f), 0, ML.dp(this@MainActivity, 10f)) })
-            addView(ML.secondary(this@MainActivity, "Buscar actualización en GitHub") { }.also { b -> b.setOnClickListener { checkGithub(b) } })
+            addView(ML.text(this@MainActivity, "Al pulsar, se pregunta primero a tus PC conectados (por tu Wi-Fi, sin gastar datos). Si ninguno trae una versión nueva, se mira en GitHub, con la firma del proyecto comprobada.", 13f, ML.MUTED).apply { setPadding(0, ML.dp(this@MainActivity, 4f), 0, ML.dp(this@MainActivity, 10f)) })
+            addView(ML.secondary(this@MainActivity, "Buscar actualización") { }.also { b -> b.setOnClickListener { checkUpdate(b) } })
         }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -348,7 +348,13 @@ class MainActivity : Activity() {
                     ML.lp(this@MainActivity, 0f).apply { topMargin = ML.dp(this@MainActivity, 10f) })
             }
         }, ML.lp(this))
-        fun stat(label: String, value: String, c: Int = ML.TEXT) = ML.card(this).apply {
+        fun stat(label: String, value: String, c: Int = ML.TEXT, go: String? = null) = ML.card(this).apply {
+            if (go != null) {
+                isClickable = true
+                isFocusable = true
+                contentDescription = "$label: $value. Ir a «${titles[go]}»"
+                setOnClickListener { showPage(go) }
+            }
             setPadding(ML.dp(this@MainActivity, 12f), ML.dp(this@MainActivity, 10f), ML.dp(this@MainActivity, 12f), ML.dp(this@MainActivity, 10f))
             addView(ML.text(this@MainActivity, label, 12f, ML.MUTED))
             addView(ML.text(this@MainActivity, value, 20f, c, true))
@@ -364,10 +370,39 @@ class MainActivity : Activity() {
         summary.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             val m = ML.dp(this@MainActivity, 4f)
-            addView(stat("PC conectados", "$on de ${pcs.size}", if (on > 0) ML.OK else ML.TEXT), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = m })
+            addView(stat("PC conectados  ›", "$on de ${pcs.size}", if (on > 0) ML.OK else ML.TEXT, go = "pcs"), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = m })
             addView(stat("Por aprobar", "${Hub.pending.size}", if (Hub.pending.isNotEmpty()) ML.ACCENT_TEXT else ML.TEXT), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = m; marginEnd = m })
             addView(stat("Red", red, if (wifi) ML.TEXT else ML.WARN), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = m })
         }, ML.lp(this))
+    }
+
+    /**
+     * «Buscar actualización»: primero pregunta a los PC conectados si traen una app más nueva (llega por la Wi-Fi,
+     * sin datos móviles); si ninguno responde en unos segundos, mira en GitHub.
+     */
+    private fun checkUpdate(btn: Button) {
+        if (Updater.offer != null) return startActivity(Intent(this, UpdateActivity::class.java))
+        val code = Updater.versionCode(this)
+        val links = Hub.links.values.toList()
+        if (links.isEmpty()) return checkGithub(btn)
+        btn.isEnabled = false
+        btn.text = "Preguntando a tu PC…"
+        links.forEach { l -> runCatching { l.send(JSONObject().put("type", "check_update").put("app_version_code", code)) } }
+        val t0 = System.currentTimeMillis()
+        val poll = object : Runnable {
+            override fun run() {
+                when {
+                    Updater.offer != null -> {
+                        btn.isEnabled = true
+                        btn.text = "Buscar actualización"
+                        startActivity(Intent(this@MainActivity, UpdateActivity::class.java))
+                    }
+                    System.currentTimeMillis() - t0 > 4000 -> checkGithub(btn)
+                    else -> btn.postDelayed(this, 300)
+                }
+            }
+        }
+        btn.postDelayed(poll, 300)
     }
 
     /** Actualización desde GitHub (cuando el PC no se la puede dar): busca, enseña el tamaño y pide confirmar. */
@@ -378,7 +413,7 @@ class MainActivity : Activity() {
             val result = runCatching { GithubUpdate.latest() }
             runOnUiThread {
                 btn.isEnabled = true
-                btn.text = "Buscar actualización en GitHub"
+                btn.text = "Buscar actualización"
                 val r = result.getOrElse {
                     return@runOnUiThread info("No se pudo buscar", "No se pudo consultar GitHub (${it.message}). Comprueba la conexión a Internet.")
                 }

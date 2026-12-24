@@ -434,6 +434,9 @@ pub enum FromPhone {
     },
     /// El móvil pide la APK nueva que trae el PC.
     GetUpdate,
+    /// El móvil pregunta si el PC trae una app más nueva que la suya (`app_version_code`). Si la trae, el PC
+    /// responde con `UpdateAvailable`; si no, no responde nada.
+    CheckUpdate { app_version_code: i64 },
     Decision { request_id: String, decision: Decision, signature: String },
     /// Latido: el móvil comprueba que la conexión sigue viva.
     Ping,
@@ -639,6 +642,10 @@ mod tests {
         assert!(matches!(m, FromPhone::Unknown));
         // Los tipos conocidos siguen leyéndose igual, y uno conocido mal formado sigue fallando.
         assert!(matches!(serde_json::from_str::<FromPhone>(r#"{"type":"ping"}"#).unwrap(), FromPhone::Ping));
+        assert!(matches!(
+            serde_json::from_str::<FromPhone>(r#"{"type":"check_update","app_version_code":7}"#).unwrap(),
+            FromPhone::CheckUpdate { app_version_code: 7 }
+        ));
         assert!(serde_json::from_str::<FromPhone>(r#"{"type":"decision"}"#).is_err());
         assert!(serde_json::from_str::<FromPhone>("no es json").is_err());
     }

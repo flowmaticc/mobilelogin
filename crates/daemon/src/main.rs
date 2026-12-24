@@ -738,6 +738,7 @@ where
         FromPhone::Decision { .. }
         | FromPhone::Ping
         | FromPhone::GetUpdate
+        | FromPhone::CheckUpdate { .. }
         | FromPhone::ActionRequest { .. }
         | FromPhone::ActionConfirm { .. }
         | FromPhone::GetActivity
@@ -805,6 +806,21 @@ where
                         send_json(&mut fr, &reply).await?;
                     }
                     Some(FromPhone::Ping) => send_json(&mut fr, &ToPhone::Pong).await?,
+                    Some(FromPhone::CheckUpdate { app_version_code }) => {
+                        // «Buscar actualización» en el móvil: se contesta solo si este PC trae una app más nueva.
+                        if let Some((info, path)) = &st.apk {
+                            if app_version_code < info.version_code {
+                                let required = info.min_app_version_code.is_some_and(|m| app_version_code < m);
+                                send_json(&mut fr, &ToPhone::UpdateAvailable {
+                                    version_name: info.version_name.clone(),
+                                    version_code: info.version_code,
+                                    size: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+                                    sha256: info.sha256.clone(),
+                                    required,
+                                }).await?;
+                            }
+                        }
+                    }
                     Some(FromPhone::GetUpdate) => {
                         {
                             let db = st.db.lock_ok();
