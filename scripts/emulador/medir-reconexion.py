@@ -8,8 +8,6 @@ Necesita la app de depuración (org.mobilelogin.app.debug) ya vinculada con ese 
 `mobilelogind --allow-unattested --listen 0.0.0.0:47299 --advertise <IP>` y su anuncio mDNS (mobilelogin-mdns --id … --port 47299),
 y ver los intentos del móvil con `adb logcat -s MobileLogin`.
 """
-#!/usr/bin/env python3
-"""Mide cuántos segundos tarda el móvil (A7) en estar «conectado» en el servicio de pruebas tras una acción."""
 import json, subprocess, sys, time, os
 S = os.environ.get("ML_PRUEBAS_DIR", os.path.expanduser("~/.cache/mobilelogin-emulador"))   # bin/ (ctl, mobilelogind) y run7/ (servicio de pruebas)
 A = os.environ.get("ML_ANDROID_DIR", "/mnt/wd-red-1tb/MobileLogin-Android")
